@@ -43,6 +43,12 @@ public final class MonitoringQuoteAdapter {
             new RatioDefinition("equity.soxx_spy", "SOXX", "SPY"),
             new RatioDefinition("credit.hyg_lqd", "HYG", "LQD"),
             new RatioDefinition("credit.kre_xlf", "KRE", "XLF"));
+    // Absolute daily-close series (price unit "usd") for absolute broad-market damage and the
+    // yen-carry FX axis; SPY candles are already fetched for the ratio series and reused here.
+    private static final List<AbsoluteDefinition> MARKET_ABSOLUTES = List.of(
+            new AbsoluteDefinition("equity.spy", "SPY"),
+            new AbsoluteDefinition("fx.fxy", "FXY"));
+    private static final String ABSOLUTE_UNIT = "usd";
 
     private final BrokerAdapter broker;
     private final MarketDataAdapter marketData;
@@ -91,18 +97,30 @@ public final class MonitoringQuoteAdapter {
                 collectedAt, SOURCE);
     }
 
-    /** Returns bounded daily ratio history; absent or stale sources produce null values. */
+    /** Returns bounded daily ratio and absolute-close history; absent or stale sources produce null values. */
     public List<MonitoringEvaluationContract.MetricSeries> marketRatios() {
         var candlesBySymbol = new HashMap<String, CandleRead>();
         for (var ratio : MARKET_RATIOS) {
             candlesBySymbol.computeIfAbsent(ratio.numerator(), this::candles);
             candlesBySymbol.computeIfAbsent(ratio.denominator(), this::candles);
         }
+        for (var absolute : MARKET_ABSOLUTES) {
+            candlesBySymbol.computeIfAbsent(absolute.symbol(), this::candles);
+        }
         var collectedAt = clock.instant();
-        return MARKET_RATIOS.stream().map(ratio -> new MonitoringEvaluationContract.MetricSeries(
-                ratio.metric(), "ratio", RATIO_SOURCE, "DAILY",
-                ratioPoints(candlesBySymbol.get(ratio.numerator()), candlesBySymbol.get(ratio.denominator()),
-                        collectedAt))).toList();
+        var series = new ArrayList<MonitoringEvaluationContract.MetricSeries>();
+        for (var ratio : MARKET_RATIOS) {
+            series.add(new MonitoringEvaluationContract.MetricSeries(
+                    ratio.metric(), "ratio", RATIO_SOURCE, "DAILY",
+                    ratioPoints(candlesBySymbol.get(ratio.numerator()), candlesBySymbol.get(ratio.denominator()),
+                            collectedAt)));
+        }
+        for (var absolute : MARKET_ABSOLUTES) {
+            series.add(new MonitoringEvaluationContract.MetricSeries(
+                    absolute.metric(), ABSOLUTE_UNIT, RATIO_SOURCE, "DAILY",
+                    closePoints(candlesBySymbol.get(absolute.symbol()), collectedAt)));
+        }
+        return List.copyOf(series);
     }
 
     private Optional<Quote> quote(String symbol) {
@@ -220,6 +238,25 @@ public final class MonitoringQuoteAdapter {
         return List.copyOf(points);
     }
 
+    private static List<MonitoringEvaluationContract.MetricPoint> closePoints(
+            CandleRead candles,
+            Instant collectedAt) {
+        var byDate = candlesByDate(candles.values());
+        var recentDates = byDate.keySet().stream().skip(Math.max(0, byDate.size() - RATIO_WINDOW)).toList();
+        var points = new ArrayList<MonitoringEvaluationContract.MetricPoint>(recentDates.size());
+        var sourceCollectedAt = candles.observedAt();
+        var sourceFresh = sourceIsFresh(sourceCollectedAt, collectedAt);
+        for (var date : recentDates) {
+            var candle = byDate.get(date);
+            var close = candle.closePrice();
+            var value = !sourceFresh || close == null || close.signum() <= 0 ? null : close;
+            points.add(new MonitoringEvaluationContract.MetricPoint(
+                    value == null ? null : value.stripTrailingZeros().toPlainString(), candle.timestamp(),
+                    sourceCollectedAt == null ? collectedAt : sourceCollectedAt));
+        }
+        return List.copyOf(points);
+    }
+
     private static Instant sourceObservedAt(CandleRead numerator, CandleRead denominator) {
         if (numerator.observedAt() == null) return denominator.observedAt();
         if (denominator.observedAt() == null) return numerator.observedAt();
@@ -261,6 +298,9 @@ public final class MonitoringQuoteAdapter {
     }
 
     private record RatioDefinition(String metric, String numerator, String denominator) {
+    }
+
+    private record AbsoluteDefinition(String metric, String symbol) {
     }
 
     public record Snapshot(

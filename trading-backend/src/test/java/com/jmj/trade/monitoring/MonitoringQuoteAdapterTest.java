@@ -111,8 +111,11 @@ class MonitoringQuoteAdapterTest {
 
         assertThat(series).extracting(MonitoringEvaluationContract.MetricSeries::metric)
                 .containsExactly("equity.rsp_spy", "equity.iwm_spy", "equity.soxx_spy",
-                        "credit.hyg_lqd", "credit.kre_xlf");
+                        "credit.hyg_lqd", "credit.kre_xlf", "equity.spy", "fx.fxy");
+        var ratioMetrics = java.util.Set.of("equity.rsp_spy", "equity.iwm_spy", "equity.soxx_spy",
+                "credit.hyg_lqd", "credit.kre_xlf");
         for (var metric : series) {
+            if (!ratioMetrics.contains(metric.metric())) continue;
             var points = metric.points();
             assertThat(points).hasSize(21);
             assertThat(points.get(20).value()).isEqualTo("1.2");
@@ -122,6 +125,41 @@ class MonitoringQuoteAdapterTest {
             assertThat(relativeChange(points, 10)).isEqualByComparingTo("0.09090909");
             assertThat(relativeChange(points, 20)).isEqualByComparingTo("0.2");
         }
+    }
+
+    @Test
+    void emitsAbsoluteDailyCloseSeriesForSpyAndFxyWithPriceUnit() {
+        var marketData = mock(MarketDataAdapter.class);
+        when(marketData.getCandles(any(), anyString(), eq("1d"), eq(21), eq(null), eq(true)))
+                .thenAnswer(call -> new BrokerResponse<>(ratioHistory(call.getArgument(1)), marketMetadata()));
+
+        var series = new MonitoringQuoteAdapter(mock(BrokerAdapter.class), marketData, CONNECTION,
+                Clock.fixed(COLLECTED_AT, ZoneOffset.UTC)).marketRatios();
+
+        var spy = series.stream().filter(item -> item.metric().equals("equity.spy")).findFirst().orElseThrow();
+        var fxy = series.stream().filter(item -> item.metric().equals("fx.fxy")).findFirst().orElseThrow();
+        assertThat(spy.unit()).isEqualTo("usd");
+        assertThat(fxy.unit()).isEqualTo("usd");
+        assertThat(spy.points()).hasSize(21);
+        assertThat(spy.points().get(20).value()).isEqualTo("100");
+        assertThat(spy.points().get(20).asOf()).isEqualTo(Instant.parse("2026-09-28T13:30:00Z"));
+        assertThat(fxy.points()).hasSize(21);
+        assertThat(fxy.points().get(20).value()).isEqualTo("120");
+    }
+
+    @Test
+    void returnsUnknownAbsoluteCloseValuesWhenSourceObservationIsStale() {
+        var marketData = mock(MarketDataAdapter.class);
+        var staleMetadata = new BrokerCallMetadata("stale", COLLECTED_AT.minus(Duration.ofHours(1)), Optional.empty());
+        when(marketData.getCandles(any(), anyString(), eq("1d"), eq(21), eq(null), eq(true)))
+                .thenAnswer(call -> new BrokerResponse<>(ratioHistory(call.getArgument(1)), staleMetadata));
+
+        var series = new MonitoringQuoteAdapter(mock(BrokerAdapter.class), marketData, CONNECTION,
+                Clock.fixed(COLLECTED_AT, ZoneOffset.UTC)).marketRatios();
+
+        assertThat(series).filteredOn(item -> item.metric().equals("equity.spy") || item.metric().equals("fx.fxy"))
+                .allSatisfy(metric -> assertThat(metric.points())
+                        .isNotEmpty().allSatisfy(point -> assertThat(point.value()).isNull()));
     }
 
     @Test
