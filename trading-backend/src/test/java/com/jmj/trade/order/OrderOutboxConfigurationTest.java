@@ -2,6 +2,7 @@ package com.jmj.trade.order;
 
 import com.jmj.trade.inbox.InboxLedger;
 import com.jmj.trade.notification.NotificationOutboxWriter;
+import com.jmj.trade.scheduling.SchedulingConfiguration;
 import org.junit.jupiter.api.Test;
 import org.springframework.boot.context.annotation.UserConfigurations;
 import org.springframework.boot.test.context.runner.ApplicationContextRunner;
@@ -43,7 +44,10 @@ class OrderOutboxConfigurationTest {
             .withBean(InboxLedger.class, () -> new InboxLedger(new JdbcTemplate(STUB_DATA_SOURCE)))
             .withBean(NotificationOutboxWriter.class,
                     () -> new NotificationOutboxWriter(new JdbcTemplate(STUB_DATA_SOURCE), new ObjectMapper()))
-            .withConfiguration(UserConfigurations.of(OrderOutboxConfiguration.class));
+            // 전용 스케줄러 풀(orderOutboxTaskScheduler)은 별도 설정 패키지에 있다. @Scheduled 가
+            // 이름으로 참조하므로 활성화 시 이 슬라이스에도 함께 등록해야 컨텍스트가 뜬다.
+            .withConfiguration(UserConfigurations.of(
+                    OrderOutboxConfiguration.class, SchedulingConfiguration.class));
 
     @Test
     void registersNoRelayBeansWhenThePropertyIsUnset() {

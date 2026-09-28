@@ -97,9 +97,21 @@ market-events:
     bea: ${MARKET_EVENTS_BEA_INTERVAL:P1D}
   provider-lookbacks:
     fred: ${MARKET_EVENTS_FRED_LOOKBACK:P45D}
+scheduling:
+  await-termination-seconds: ${SCHEDULING_AWAIT_TERMINATION_SECONDS:30}
+  pool:
+    general:
+      size: ${SCHEDULING_GENERAL_POOL_SIZE:2}
+    monitoring:
+      size: ${SCHEDULING_MONITORING_POOL_SIZE:1}
+    notification:
+      size: ${SCHEDULING_NOTIFICATION_POOL_SIZE:2}
+    order-outbox:
+      size: ${SCHEDULING_ORDER_OUTBOX_POOL_SIZE:1}
 monitoring:
   scheduler:
     enabled: ${MONITORING_SCHEDULER_ENABLED:false}
+    lease-ttl: ${MONITORING_SCHEDULER_LEASE_TTL:PT30M}
   interval: ${MONITORING_INTERVAL:PT15M}
   initial-delay: ${MONITORING_INITIAL_DELAY:PT1M}
   price-interval: ${MONITORING_PRICE_INTERVAL:PT10M}

@@ -23,7 +23,8 @@ final class NotificationOutboxScheduler {
 
     @Scheduled(
             fixedDelayString = "${notification.outbox.interval:PT2S}",
-            initialDelayString = "${notification.outbox.initial-delay:PT2S}")
+            initialDelayString = "${notification.outbox.initial-delay:PT2S}",
+            scheduler = "notificationTaskScheduler")
     void sweep() {
         try {
             processor.process(batchSize);

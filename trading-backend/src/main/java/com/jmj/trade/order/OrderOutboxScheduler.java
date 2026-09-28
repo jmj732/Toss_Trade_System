@@ -28,7 +28,8 @@ final class OrderOutboxScheduler {
 
     @Scheduled(
             fixedDelayString = "${order.outbox.interval:PT2S}",
-            initialDelayString = "${order.outbox.initial-delay:PT2S}")
+            initialDelayString = "${order.outbox.initial-delay:PT2S}",
+            scheduler = "orderOutboxTaskScheduler")
     void sweep() {
         for (var processor : processors) {
             try {
