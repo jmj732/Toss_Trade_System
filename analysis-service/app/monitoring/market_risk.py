@@ -21,6 +21,7 @@ DAILY_BUSINESS_DAY_MAX_AGE = 4
 PUBLICATION_LAG_MAX_AGE = {
     "fx.usd_jpy": timedelta(days=12),
     "fx.usdjpy": timedelta(days=12),
+    "fx.usd_krw": timedelta(days=12),
     "fx.dxy": timedelta(days=12),
     "fx.broad_dollar_index": timedelta(days=12),
 }
@@ -371,6 +372,18 @@ def _broad_damage(current, as_of):
     return {"signal": signal, "usable": True, "missing": []}
 
 
+def _sofr_spread_persisted_stress(series: MarketSeries, as_of: datetime, stress_5d: Decimal) -> bool:
+    """A SOFR-spread reaches STRESS only if the prior observation also breached over its own 5D
+    window; a single-day spike is capped at WARN (calendar or not)."""
+    points = _grouped_points(series, as_of)
+    if len(points) <= 6:
+        return False
+    prior, reference = points[-2], points[-7]
+    if prior.value is None or reference.value in (None, Decimal(0)):
+        return False
+    return prior.value - reference.value >= stress_5d
+
+
 def _axis_results(by_metric, current, as_of):
     output = {}
     for axis, expected in AXIS_EXPECTED.items():
@@ -402,6 +415,9 @@ def _axis_results(by_metric, current, as_of):
                     level = "STRESS"
                 elif adverse_change >= warn[index] and level is None:
                     level = "WARN"
+            if level == "STRESS" and name in SOFR_SPREAD_METRICS and not _sofr_spread_persisted_stress(
+                    series, as_of, stress[0]):
+                level = "WARN"
             if level:
                 signals.append({
                     "metric": name,

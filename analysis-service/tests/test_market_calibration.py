@@ -189,6 +189,15 @@ def test_scenario_G_yen_carry_unwind_reaches_risk_transition():
     assert market["contagion"]["FX"]["status"] == "STRESS"
 
 
+def test_scenario_G_fxy_only_carry_unwind_reaches_risk_transition():
+    market = run(resolve({
+        "fx.fxy": series("fx.fxy", rel(100, "0.08", 10), unit="usd"),
+        "equity.soxx_spy": series("equity.soxx_spy", rel("0.40", "-0.10", 10)),
+    }))
+    assert market["contagion"]["FX"]["status"] == "STRESS"
+    assert market["state"] in {"RISK_TRANSITION", "STRONG_RISK_OFF", "P0_SYSTEMIC"}
+
+
 def test_scenario_H_absolute_broad_damage_alone_reaches_risk_transition():
     market = run(resolve({
         "equity.spy": series("equity.spy", rel(500, "-0.12", 10), unit="usd"),
@@ -196,6 +205,17 @@ def test_scenario_H_absolute_broad_damage_alone_reaches_risk_transition():
     }))
     assert market["state"] in {"RISK_TRANSITION", "STRONG_RISK_OFF", "P0_SYSTEMIC"}
     assert market["contagion"]["EQUITY"]["status"] == "STRESS"
+
+
+def test_single_day_sofr_spike_does_not_create_funding_stress():
+    # k=1 spike outside any calendar window: the prior observation did not breach, so the SOFR
+    # spread is capped at WARN and funding+credit cannot reach P0 on a one-day print.
+    market = run(resolve({
+        "funding.sofr": series("funding.sofr", ramp("4.30", "0.35", 1), unit="percent"),
+        "credit.hy_oas": series("credit.hy_oas", ramp(300, 150, 5), unit="bps"),
+    }))
+    assert market["contagion"]["FUNDING"]["status"] != "STRESS"
+    assert market["state"] != "P0_SYSTEMIC"
 
 
 def test_two_correlated_leadership_warns_are_not_equity_stress():
@@ -219,7 +239,9 @@ def test_fx_publication_lag_series_twenty_days_old_is_unknown():
 
 
 def test_monday_daily_series_from_previous_thursday_is_fresh():
-    thursday = MONDAY - timedelta(days=4)  # 2026-09-24
+    # Thursday 00:00Z observation checked Monday 14:00Z is 4d14h old: rejected by a 4-calendar-day
+    # rule, accepted by the business-day rule (2 business days: Fri, Mon).
+    thursday = datetime(2026, 9, 24, tzinfo=timezone.utc)
     market = run([series("credit.hy_oas", ramp(300, 60, 5), unit="bps", as_of=thursday)], as_of=MONDAY)
     assert market["contagion"]["CREDIT"]["status"] in {"WARN", "STRESS"}
 
@@ -297,7 +319,7 @@ def test_watchlist_band_edge_oscillation_does_not_flip_state():
               "pullback": {"min": "95", "max": "98"}, "invalidate": {"min": "80", "max": "90"}}
     state = "WATCH"
     changes = 0
-    for price in ["99.9", "100.1", "99.9", "100.2", "99.8", "100.1", "99.95", "100.05"]:
+    for price in ["99.8", "100.1", "99.9", "100.2", "99.8", "100.1", "99.95", "100.05"]:
         item = WatchlistItem.model_validate({
             "symbol": "XYZ", "status": state, "levels": levels, "price": price,
             "volumeMultiple": "1.1", "relativeStrength": "0.01", "source": "Q",
