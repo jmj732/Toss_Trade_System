@@ -50,6 +50,7 @@ class MonitoringCoordinatorTest {
         var evaluator = mock(MonitoringEvaluator.class);
         var persister = mock(MonitoringEvaluationPersister.class);
         var thesisTriggers = mock(MonitoringThesisTriggerDetector.class);
+        var health = mock(MonitoringHealthService.class);
         var emptyPortfolio = new MonitoringEvaluationContract.PortfolioInput(null, List.of(),
                 new MonitoringEvaluationContract.RiskPolicyInput(new BigDecimal("0.25"), null, null));
         var batch = new MonitoringEvaluationContract.EventBatch(List.of(), List.of(), List.of());
@@ -71,8 +72,8 @@ class MonitoringCoordinatorTest {
                 .thenReturn(List.of()).thenReturn(List.of(hash));
 
         var coordinator = new MonitoringCoordinator(jdbc, objectMapper, brokers, syncServices,
-                fred, events, marketSeries, portfolios, watchlist, evaluator, persister, thesisTriggers,
-                Duration.ofMinutes(10));
+                fred, events, marketSeries, portfolios, watchlist, evaluator, persister, thesisTriggers, health,
+                Duration.ofMinutes(10), java.time.Clock.systemUTC());
 
         coordinator.runCycle();
         coordinator.runCycle();
@@ -110,7 +111,7 @@ class MonitoringCoordinatorTest {
 
         new MonitoringCoordinator(jdbc, objectMapper, mock(ObjectProvider.class), mock(ObjectProvider.class),
                 fred, events, marketSeries, portfolios, watchlist, evaluator, persister, thesisTriggers,
-                Duration.ofMinutes(10)).runCycle();
+                mock(MonitoringHealthService.class), Duration.ofMinutes(10)).runCycle();
 
         verify(thesisTriggers).detect(USER_ID, portfolio);
         verify(persister, never()).persist(any(), any(), any());
@@ -150,7 +151,7 @@ class MonitoringCoordinatorTest {
 
         var coordinator = new MonitoringCoordinator(jdbc, objectMapper, mock(ObjectProvider.class),
                 mock(ObjectProvider.class), fred, events, marketSeries, portfolios, watchlist, evaluator,
-                persister, thesisTriggers, Duration.ofMinutes(10));
+                persister, thesisTriggers, mock(MonitoringHealthService.class), Duration.ofMinutes(10));
         coordinator.runCycle();
 
         var request = forClass(MonitoringEvaluationContract.Request.class);

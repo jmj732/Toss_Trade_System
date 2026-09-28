@@ -450,7 +450,7 @@ class MonitoringEvaluationPersister {
                 || !result.path("events").isArray()
                 || !result.path("watchlist").isArray()
                 || !responseCoversRequestPositions(request, result)) {
-            throw new IllegalArgumentException("monitoring evaluation response contract mismatch");
+            throw new MonitoringContractMismatchException("monitoring evaluation response contract mismatch");
         }
     }
 
