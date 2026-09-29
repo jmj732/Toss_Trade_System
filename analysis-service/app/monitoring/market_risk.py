@@ -193,10 +193,15 @@ def _velocity(series: MarketSeries, as_of: datetime) -> tuple[dict[str, Decimal]
             continue
         reference = points[-1 - offset]
         elapsed = (latest.as_of - reference.as_of).total_seconds() / 86400
-        if elapsed < days or elapsed > days * 2 or reference.value in (None, Decimal(0)):
+        method_relative = series.metric in RULES and RULES[series.metric][1] == "relative"
+        # A zero reference is undefined only for relative (ratio) metrics; an absolute-change metric
+        # such as a repo-stress or spread series has a legitimate zero (calm) baseline, so a move off
+        # zero must still register as a velocity.
+        invalid_reference = reference.value is None or (method_relative and reference.value == Decimal(0))
+        if elapsed < days or elapsed > days * 2 or invalid_reference:
             missing.append(f"{series.metric}.{days}D")
             continue
-        if series.metric in RULES and RULES[series.metric][1] == "relative":
+        if method_relative:
             change = latest.value / reference.value - Decimal(1)
         else:
             change = latest.value - reference.value
@@ -555,8 +560,12 @@ def _is_calendar_boundary(as_of: datetime) -> bool:
 
 
 def _funding_calendar_adjustment(contagion, as_of: datetime):
-    """A month/quarter-end SOFR-spread spike is downgraded one level unless corroborated by another
-    funding metric or an adverse credit axis (temporary calendar spikes must not create STRESS)."""
+    """A month/quarter-end SOFR-spread spike is downgraded one level in the reported axis status
+    unless corroborated by another funding metric, or held at its reported level by an adverse credit
+    axis (so a persisted spread still surfaces as STRESS). Corroboration into a higher *state*,
+    however, is governed separately in evaluate_market: only same-family funding signals escalate a
+    calendar SOFR spread; an adverse credit axis does not (temporary calendar spikes must not
+    manufacture P0/STRONG_RISK_OFF)."""
     funding = contagion["FUNDING"]
     if funding["status"] not in ADVERSE:
         return None
@@ -627,14 +636,25 @@ def evaluate_market(market: MarketInput, as_of: datetime) -> dict:
     # the credit/funding transmission leg of a cross-axis RISK_TRANSITION.
     transmission_leg = credit in ADVERSE or (funding in ADVERSE and not calendar_adjusted)
 
+    # In a month/quarter-end window a FUNDING STRESS driven solely by SOFR-spread metrics is a
+    # calendar artifact. Only a same-family (FUNDING) signal may corroborate it into a higher state;
+    # a different-family axis (CREDIT) must not. The axis keeps its reported STRESS status, but for
+    # escalation it counts as WARN (still adverse, so it holds RISK_TRANSITION via transmission).
+    calendar_sofr_spread_only = (
+        _is_calendar_boundary(as_of)
+        and bool(contagion["FUNDING"]["signals"])
+        and all(signal["metric"] in SOFR_SPREAD_METRICS for signal in contagion["FUNDING"]["signals"])
+    )
+    funding_for_escalation = "WARN" if (calendar_sofr_spread_only and funding == "STRESS") else funding
+
     drivers = []
     if incident:
         state = "P0_SYSTEMIC"
         drivers.append("official_systemic_incident")
-    elif funding == "STRESS" and credit == "STRESS":
+    elif funding_for_escalation == "STRESS" and credit == "STRESS":
         state = "P0_SYSTEMIC"
         drivers.append("funding_and_credit_dysfunction")
-    elif equity == "STRESS" and (credit == "STRESS" or funding == "STRESS"):
+    elif equity == "STRESS" and (credit == "STRESS" or funding_for_escalation == "STRESS"):
         state = "STRONG_RISK_OFF"
         drivers.append("equity_stress_with_credit_or_funding_stress")
     elif (
@@ -659,16 +679,23 @@ def evaluate_market(market: MarketInput, as_of: datetime) -> dict:
         state = "EARLY_WARNING"
         drivers.append("stress_shock_with_adverse_axis")
 
+    # Supportive buffers (bank capital, repo stability, EPS revisions) dampen credit/funding-driven
+    # transmission by one level, but they cannot undo realized market-price damage: an equity or FX
+    # STRESS axis (broad drawdown, carry unwind) floors the de-escalation at RISK_TRANSITION.
     buffer_adjustment = None
     if (
         buffers["status"] == "SUPPORTIVE"
         and state in {"RISK_TRANSITION", "STRONG_RISK_OFF"}
         and not (credit == "STRESS" and funding == "STRESS")
     ):
-        lowered = STATE_ORDER[STATE_ORDER.index(state) - 1]
-        buffer_adjustment = {"from": state, "to": lowered}
-        drivers.append("supportive_buffer_deescalation")
-        state = lowered
+        market_shock_floor = equity == "STRESS" or fx == "STRESS"
+        floor_index = STATE_ORDER.index("RISK_TRANSITION") if market_shock_floor else 0
+        target_index = max(STATE_ORDER.index(state) - 1, floor_index)
+        if target_index < STATE_ORDER.index(state):
+            lowered = STATE_ORDER[target_index]
+            buffer_adjustment = {"from": state, "to": lowered}
+            drivers.append("supportive_buffer_deescalation")
+            state = lowered
 
     if calendar_adjusted:
         drivers.append(f"funding_calendar_adjusted:{funding_raw_status}->{funding}")

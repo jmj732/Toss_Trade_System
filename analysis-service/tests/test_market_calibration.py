@@ -179,6 +179,54 @@ def test_scenario_F_quarter_end_sofr_spike_is_not_strong_risk_off():
     assert market["contagion"]["FUNDING"]["status"] != "STRESS"
 
 
+def test_month_end_sofr_persisted_with_only_credit_corroboration_is_not_p0():
+    # In the calendar window, credit adversity must NOT corroborate a SOFR-spread spike into P0.
+    sofr_step = [Decimal("4.30")] * 22 + [Decimal("4.40")] * 3  # +10bp persisted over the last 2 obs
+    market = run(resolve({
+        "funding.sofr": series("funding.sofr", sofr_step, unit="percent", as_of=QUARTER_END),
+        "credit.hy_oas": series("credit.hy_oas", ramp(300, 45, 5), unit="bps", as_of=QUARTER_END),
+    }, as_of=QUARTER_END), as_of=QUARTER_END)
+    assert market["contagion"]["FUNDING"]["status"] == "STRESS"
+    assert market["contagion"]["CREDIT"]["status"] == "STRESS"
+    assert market["state"] != "P0_SYSTEMIC"
+    assert market["state"] == "RISK_TRANSITION"
+
+
+def test_in_window_sofr_corroborated_by_funding_metric_can_reach_p0():
+    sofr_step = [Decimal("4.30")] * 22 + [Decimal("4.40")] * 3
+    market = run(resolve({
+        "funding.sofr": series("funding.sofr", sofr_step, unit="percent", as_of=QUARTER_END),
+        "funding.repo_stress": series("funding.repo_stress", ramp(0, 25, 5), unit="bps", as_of=QUARTER_END),
+        "credit.hy_oas": series("credit.hy_oas", ramp(300, 45, 5), unit="bps", as_of=QUARTER_END),
+    }, as_of=QUARTER_END), as_of=QUARTER_END)
+    assert market["state"] == "P0_SYSTEMIC"
+
+
+def test_scenario_G_with_supportive_buffers_holds_risk_transition_floor():
+    market = run(resolve({
+        "fx.usd_jpy": series("fx.usd_jpy", rel(148, "-0.08", 10), unit="jpy_per_usd"),
+        "equity.soxx_spy": series("equity.soxx_spy", rel("0.40", "-0.10", 10)),
+        "equity.iwm_spy": series("equity.iwm_spy", rel("0.36", "-0.05", 10)),
+        "buffers.eps_revisions_3m": series("buffers.eps_revisions_3m", [Decimal("0.05")]),
+        "buffers.repo_stability": series("buffers.repo_stability", [Decimal("0.95")]),
+        "buffers.bank_capital_ratio": series("buffers.bank_capital_ratio", [Decimal("13")]),
+    }))
+    assert market["buffers"]["status"] == "SUPPORTIVE"
+    assert market["state"] in {"RISK_TRANSITION", "STRONG_RISK_OFF", "P0_SYSTEMIC"}
+
+
+def test_scenario_H_with_supportive_buffers_holds_risk_transition_floor():
+    market = run(resolve({
+        "equity.spy": series("equity.spy", rel(500, "-0.12", 10), unit="usd"),
+        "credit.hy_oas": series("credit.hy_oas", ramp(300, 30, 10), unit="bps"),
+        "buffers.eps_revisions_3m": series("buffers.eps_revisions_3m", [Decimal("0.05")]),
+        "buffers.repo_stability": series("buffers.repo_stability", [Decimal("0.95")]),
+        "buffers.bank_capital_ratio": series("buffers.bank_capital_ratio", [Decimal("13")]),
+    }))
+    assert market["buffers"]["status"] == "SUPPORTIVE"
+    assert market["state"] in {"RISK_TRANSITION", "STRONG_RISK_OFF", "P0_SYSTEMIC"}
+
+
 def test_scenario_G_yen_carry_unwind_reaches_risk_transition():
     market = run(resolve({
         "fx.usd_jpy": series("fx.usd_jpy", rel(148, "-0.08", 10), unit="jpy_per_usd"),
