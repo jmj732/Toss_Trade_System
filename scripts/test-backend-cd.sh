@@ -170,4 +170,33 @@ grep -q 'source scripts/cd-image-reuse.sh' "$workflow" || fail "CD must load exa
 grep -q 'if reuse_remote_image "$image"; then return 0; fi' "$workflow" ||
   fail "identical images must reuse the verified image content before transfer"
 
+test "$(grep -Fc 'labels: io.trade.cd.managed=true' "$workflow")" -eq 4 ||
+  fail "all four images need the CD cleanup label"
+cleanup=$(awk '/<<.CLEANUP.$/ {emit=1; next} /^          CLEANUP$/ {exit} emit {sub(/^          /, ""); print}' "$workflow")
+sandbox=$(mktemp -d)
+trap 'rm -rf -- "$sandbox"' EXIT
+export BACKEND_DEPLOY_PATH="$sandbox"
+# Run the remote heredoc with no access to the Docker daemon.
+docker() {
+  case "$*" in
+    'ps -aq'|'image ls --format {{.Repository}}:{{.Tag}}') ;;
+    'image ls --filter dangling=true --quiet --no-trunc')
+      printf 'sha256:%s%052d\n' 686bc4c2469e 0 d5703ba9466a 0 b5d0bb847a81 0 5f58a9abac05 0 deadbeef0000 0 ;;
+    'image inspect --format {{len .RepoTags}} '*)
+      if [[ "$5" == sha256:d5703ba9466a* ]]; then echo 1; else echo 0; fi ;;
+    'ps -aq --filter ancestor='*)
+      if [[ "$4" == ancestor=sha256:b5d0bb847a81* ]]; then echo stopped; fi ;;
+    'image rm '*) echo "$*" ;;
+    'image prune --force --filter label=io.trade.cd.managed=true') echo scoped; return "${PRUNE_STATUS:-0}" ;;
+    *) echo "unexpected docker command: $*" >&2; return 99 ;;
+  esac
+}
+export -f docker
+result=$(bash -c "$cleanup") || fail "remote cleanup failed"
+[[ "$result" == "$(printf 'image rm sha256:686bc4c2469e%052d\nscoped' 0)" ]] ||
+  fail "cleanup must only remove unused legacy IDs and scoped dangling images"
+if PRUNE_STATUS=1 bash -c "$cleanup" >/dev/null; then
+  fail "remote prune errors must propagate"
+fi
+
 echo "trade CD contract: PASS"

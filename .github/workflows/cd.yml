@@ -36,6 +36,7 @@ jobs:
           context: trading-backend
           pull: true
           load: true
+          labels: io.trade.cd.managed=true
           tags: trade-backend:${{ env.DEPLOY_SHA }}
           cache-from: type=gha,scope=cd-backend
           cache-to: type=gha,scope=cd-backend,mode=max,ignore-error=true
@@ -46,6 +47,7 @@ jobs:
           context: analysis-service
           pull: true
           load: true
+          labels: io.trade.cd.managed=true
           tags: trade-analysis:${{ env.DEPLOY_SHA }}
           cache-from: type=gha,scope=cd-analysis
           cache-to: type=gha,scope=cd-analysis,mode=max,ignore-error=true
@@ -56,6 +58,7 @@ jobs:
           context: web-dashboard
           pull: true
           load: true
+          labels: io.trade.cd.managed=true
           tags: trade-dashboard:${{ env.DEPLOY_SHA }}
           cache-from: type=gha,scope=cd-dashboard
           cache-to: type=gha,scope=cd-dashboard,mode=max,ignore-error=true
@@ -68,6 +71,7 @@ jobs:
           file: scripts/ev1/Dockerfile
           pull: true
           load: true
+          labels: io.trade.cd.managed=true
           tags: trade-ev1:${{ env.DEPLOY_SHA }}
           cache-from: type=gha,scope=cd-ev1
           cache-to: type=gha,scope=cd-ev1,mode=max,ignore-error=true
@@ -142,6 +146,22 @@ jobs:
                 docker image rm "$image"
               fi
             done
+
+          # Only these pre-label images were identified in the deployment host inventory.
+          docker image ls --filter dangling=true --quiet --no-trunc | sort -u |
+            while IFS= read -r id; do
+              digest="${id#sha256:}"
+              case "${digest:0:12}" in
+                686bc4c2469e|d5703ba9466a|b5d0bb847a81|7c7b265bcf46|3ec3075f54ab|4df90204368e|48884d77237d|c126d62f99c7|90ef20a8c356) ;;
+                *) continue ;;
+              esac
+              tags="$(docker image inspect --format '{{len .RepoTags}}' "$id")"
+              refs="$(docker ps -aq --filter "ancestor=$id")"
+              if [[ "$tags" == 0 && -z "$refs" ]]; then
+                docker image rm "$id"
+              fi
+            done
+          docker image prune --force --filter 'label=io.trade.cd.managed=true'
           CLEANUP
           }
 
