@@ -30,15 +30,15 @@ grep -q '^  stack:' "$ci_workflow" || fail "CI must include stack gates"
 grep -q '^  ci-gate:' "$ci_workflow" || fail "CI must expose a single release gate"
 grep -q 'cancel-in-progress: false' "$workflow" ||
   fail "an active backend deploy must not be cancelled by a newer push"
-test "$(grep -c 'uses: docker/build-push-action@v7' "$workflow")" -eq 4 ||
-  fail "all four runtime images must build in the verified checkout"
-for component in backend analysis dashboard ev1; do
+test "$(grep -c 'uses: docker/build-push-action@v7' "$workflow")" -eq 3 ||
+  fail "all three runtime images must build in the verified checkout"
+for component in backend analysis dashboard; do
   grep -q "cache-from: type=gha,scope=cd-$component" "$workflow" ||
     fail "runtime images must reuse separate build caches"
   grep -q "tags: trade-$component:" "$workflow" || fail "missing runtime image tag"
 done
-test "$(grep -c 'load: true' "$workflow")" -eq 4 || fail "built images must load for SSH transfer"
-test "$(grep -c 'pull: true' "$workflow")" -eq 4 || fail "base images must still be refreshed"
+test "$(grep -c 'load: true' "$workflow")" -eq 3 || fail "built images must load for SSH transfer"
+test "$(grep -c 'pull: true' "$workflow")" -eq 3 || fail "base images must still be refreshed"
 grep -q 'context: trading-backend' "$workflow" || fail "missing backend build context"
 grep -Fq 'ENTRYPOINT ["java", "-XX:+ExitOnOutOfMemoryError", "-XX:MaxRAMPercentage=50.0", "-jar", "app.jar"]' trading-backend/Dockerfile ||
   fail "backend JVM must reserve container memory outside the heap and exit on heap exhaustion"
@@ -52,21 +52,20 @@ if ! awk '
 fi
 grep -q 'memory: ${STAGING_EV1_MEMORY_LIMIT:-1024m}' compose.staging.yaml ||
   fail "EV-1 staging memory default must be 1024m"
-for diagnostic_field in OOMKilled ExitCode Status; do
-  grep -q "{{.State.$diagnostic_field}}" "$workflow" ||
-    fail "EV-1 deploy failure diagnostics must include $diagnostic_field"
-done
 if ! awk '
-  /EV-1 deployment failed; collecting non-secret Compose diagnostics/ { in_failure=1 }
-  in_failure && /docker inspect --format/ { found_inspect=1 }
+  /Deployment failed; collecting non-secret Compose diagnostics/ { in_failure=1 }
+  in_failure && /ps -a \|\| true/ { found_ps=1 }
   in_failure && /^            exit 1$/ {
-    if (!found_inspect) exit 1
+    if (!found_ps) exit 1
     found_failure=1
     exit
   }
   END { if (!found_failure) exit 1 }
 ' "$workflow"; then
-  fail "EV-1 state diagnostics must run before deployment failure exits"
+  fail "failure diagnostics must collect Compose status before deployment failure exits"
+fi
+if grep -Eq 'logs --no-color|docker logs' "$workflow"; then
+  fail "public CD output must not include service logs"
 fi
 grep -q 'context: analysis-service' "$workflow" || fail "missing analysis build context"
 grep -q 'context: web-dashboard' "$workflow" || fail "missing dashboard build context"
@@ -77,7 +76,6 @@ grep -q 'stream_image()' "$workflow" ||
 grep -q 'stream_image "\$IMAGE_TAG"' "$workflow" || fail "backend image must transfer"
 grep -q 'stream_image "\$ANALYSIS_IMAGE"' "$workflow" || fail "analysis image must transfer"
 grep -q 'stream_image "\$DASHBOARD_IMAGE"' "$workflow" || fail "dashboard image must transfer"
-grep -q 'stream_image "\$EV1_IMAGE"' "$workflow" || fail "EV1 image must transfer"
 grep -q 'tar -czf - compose.yaml' "$workflow" ||
   fail "deploy must sync the compose files to the server"
 grep -q 'tar -xzf - -C' "$workflow" ||
@@ -92,8 +90,6 @@ grep -q 'ANALYSIS_IMAGE="\$ANALYSIS_IMAGE"' "$workflow" ||
   fail "server deploy must select the transferred analysis image"
 grep -q 'DASHBOARD_IMAGE="\$DASHBOARD_IMAGE"' "$workflow" ||
   fail "server deploy must select the transferred dashboard image"
-grep -q 'EV1_IMAGE="\$EV1_IMAGE"' "$workflow" ||
-  fail "server deploy must select the transferred EV1 image"
 grep -q 'PATH="\$HOME/bin:\$PATH"' "$workflow" ||
   fail "server deploy must find a user-local Doppler CLI"
 grep -q 'compose.staging.credentialed.yaml' "$workflow" ||
@@ -109,8 +105,8 @@ if grep -En 'BEGIN (RSA|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]|DOPPLER_TOKEN=' \
   fail "credential-like value found in CD configuration"
 fi
 
-grep -q 'up --no-build -d --wait migrate backend dashboard ev1' "$workflow" ||
-  fail "server deploy must use only the transferred images"
+grep -q 'up --no-build -d --wait migrate backend dashboard; then' "$workflow" ||
+  fail "server deploy must start only the migration, backend, and dashboard services"
 grep -q 'cleanup_on_exit()' "$workflow" ||
   fail "server deploy must define an exit cleanup"
 grep -q 'trap cleanup_on_exit EXIT' "$workflow" ||
@@ -138,12 +134,12 @@ grep -Fq -- "-name '.[0-9a-f]*-trade-dashboard_*.tar.gz'" "$workflow" ||
   fail "server deploy must clean dashboard transfer archives"
 grep -Fq -- "-name '.[0-9a-f]*-trade-ev1_*.tar.gz'" "$workflow" ||
   fail "server deploy must clean EV1 transfer archives"
-grep -q 'python3 /app/scripts/ev1-status.py' "$workflow" ||
-  fail "server deploy must verify EV1 status"
-grep -q -- '--manifest /var/lib/ev1/forward/manifest.json' "$workflow" ||
-  fail "server deploy must verify the EV1 manifest"
-grep -q -- '--runner-status /var/lib/ev1/runner-health.json' "$workflow" ||
-  fail "server deploy must verify EV1 runner health"
+for ev1_ref in 'Build EV-1 image' 'EV1_IMAGE' 'trade-ev1:' 'scope=cd-ev1' \
+  '--profile ev1' 'dashboard ev1' 'ev1-status.py' 'stream_image "$EV1_IMAGE"'; do
+  if grep -Fq -- "$ev1_ref" "$workflow"; then
+    fail "deploy must not build, transfer, or start EV-1; found: $ev1_ref"
+  fi
+done
 if bash -c '
   cleanup_on_exit() {
     local exit_status=$?
