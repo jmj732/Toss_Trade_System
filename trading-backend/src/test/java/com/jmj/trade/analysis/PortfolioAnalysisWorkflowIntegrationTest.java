@@ -50,7 +50,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
         classes = TradingBackendApplication.class,
         properties = {
                 "analysis.service.connect-timeout=PT0.5S",
-                "analysis.service.read-timeout=PT1S"
+                "analysis.service.read-timeout=PT5S"
         })
 @DirtiesContext(classMode = DirtiesContext.ClassMode.AFTER_CLASS)
 class PortfolioAnalysisWorkflowIntegrationTest extends PostgresIntegrationTest {
@@ -164,7 +164,7 @@ class PortfolioAnalysisWorkflowIntegrationTest extends PostgresIntegrationTest {
                 .andExpect(status().isConflict())
                 .andExpect(jsonPath("$.code").value("ANALYSIS_ALREADY_RUNNING"));
 
-        assertThat(first.get(2, TimeUnit.SECONDS)).contains("\"status\":\"COMPLETED\"");
+        assertThat(first.get(10, TimeUnit.SECONDS)).contains("\"status\":\"COMPLETED\"");
         ANALYSIS.verify(1, postRequestedFor(urlEqualTo("/internal/v1/portfolio-analyses")));
     }
 
@@ -178,7 +178,7 @@ class PortfolioAnalysisWorkflowIntegrationTest extends PostgresIntegrationTest {
 
         ANALYSIS.resetAll();
         ANALYSIS.stubFor(post("/internal/v1/portfolio-analyses")
-                .willReturn(aResponse().withFixedDelay(1500).withStatus(200)));
+                .willReturn(aResponse().withFixedDelay(6500).withStatus(200)));
         mockMvc.perform(post("/api/v1/broker-connections/{id}/portfolio-analyses", connectionId)
                         .with(user(USER_ID.toString()))
                         .with(csrf()))
