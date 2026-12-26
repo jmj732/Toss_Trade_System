@@ -12,6 +12,13 @@ def require(path: str, *fragments: str) -> None:
         raise AssertionError(f"{path} missing: {missing}")
 
 
+def forbid(path: str, *fragments: str) -> None:
+    text = (ROOT / path).read_text(encoding="utf-8")
+    present = [fragment for fragment in fragments if fragment in text]
+    if present:
+        raise AssertionError(f"{path} must not contain: {present}")
+
+
 def main() -> None:
     require("compose.yaml", "  ev1:", 'profiles: ["ev1"]', "ev1-data:/var/lib/ev1",
             "restart: unless-stopped", "EV1_MANIFEST_PATH", "runner-health.json", "ev1-data:\n")
@@ -27,8 +34,9 @@ def main() -> None:
     loop = runner[runner.index("while :"):]
     if loop.index("ev1-recorder.py") > loop.index("refresh_prices"):
         raise AssertionError("SEC poll must run before the expensive full-universe Yahoo refresh")
-    require(".github/workflows/cd.yml", "Build EV-1 image", "trade-ev1:", "EV1_IMAGE", "stream_image \"$EV1_IMAGE\"",
-            "--profile ev1", "up --no-build -d --wait migrate backend dashboard ev1", "ev1-status.py")
+    require(".github/workflows/cd.yml", "up --no-build -d --wait migrate backend dashboard; then", "/actuator/health/readiness")
+    forbid(".github/workflows/cd.yml", "Build EV-1 image", "trade-ev1:", "EV1_IMAGE", "scope=cd-ev1",
+           "stream_image \"$EV1_IMAGE\"", "--profile ev1", "dashboard ev1", "ev1-status.py")
     print("EV-1 deployment wiring contract: OK")
 
 

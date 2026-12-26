@@ -1,5 +1,17 @@
 # EV-1 production deployment runbook
 
+## 상태: 중단 (2026-12-26)
+
+- CD에서 제외: `.github/workflows/cd.yml`은 더 이상 EV-1 이미지를 빌드·전송·기동하지 않는다.
+- 서버의 `ev1` 컨테이너는 `docker stop`으로 정지했다.
+- 보존: Compose 서비스 정의(`profile: ev1`), `ev1-data` 볼륨, EV-1 코드.
+- 중단 이유:
+  - 발표문 35건 중 30건에서 EPS를 읽지 못함
+  - 지난 오류가 남아 있으면 `ev1-recorder.py`가 계속 1을 돌려줘 가격 갱신을 건너뜀
+  - 공시 원본이 하루 평균 약 115MB 쌓여 12GB 디스크를 채우는 데 일조
+  - 판정에 약 8~9년 추정
+- 되살리려면: 이 CD 제외 변경을 되돌리고, 위 결함을 먼저 고친다.
+
 ## Production shape
 
 EV-1 is a separate, read-only Compose service. It has no database, broker, order, approval, or risk-path dependency.
@@ -19,7 +31,7 @@ The recorder persists a non-secret SEC CIK/SIC mapping in `universe-metadata.jso
 2. Run applicable CI gates, including the offline EV-1 tests and Compose/CD static contract test.
 3. Review the service profile, volume, healthcheck, Doppler reference, read-only MCP scope, and rollback plan. Production merge remains human-approved.
 4. Merge the PR into `main` only after review and required checks pass.
-5. The existing `.github/workflows/cd.yml` runs after successful CI on the `main` push. It builds/loads backend, analysis, dashboard, and EV-1 images tagged with the commit SHA, streams each image through the existing pinned SSH path, and transfers the three Compose files.
+5. The existing `.github/workflows/cd.yml` runs after successful CI on the `main` push. It builds/loads backend, analysis, and dashboard images tagged with the commit SHA, streams each image through the existing pinned SSH path, and transfers the three Compose files. EV-1 is excluded (상태 절 참조).
 6. On the host, CD runs the existing pinned command with server-side Doppler:
 
    ```sh
@@ -27,20 +39,19 @@ The recorder persists a non-secret SEC CIK/SIC mapping in `universe-metadata.jso
      BACKEND_IMAGE=trade-backend:<commit> \
      ANALYSIS_IMAGE=trade-analysis:<commit> \
      DASHBOARD_IMAGE=trade-dashboard:<commit> \
-     EV1_IMAGE=trade-ev1:<commit> \
      docker compose -f compose.yaml -f compose.staging.yaml \
-       -f compose.staging.credentialed.yaml --profile ev1 \
-       up --no-build -d --wait migrate backend dashboard ev1
+       -f compose.staging.credentialed.yaml \
+       up --no-build -d --wait migrate backend dashboard
    ```
 
    Doppler supplies `SEC_USER_AGENT`; no credential is written to YAML, the workflow, the image, or the manifest.
-7. CD waits for Compose health and checks backend readiness plus the EV-1 status command. It prunes unused EV-1 image archives/images using the same cleanup path as the other images.
+7. CD waits for Compose health and checks backend readiness. It prunes unused image archives/images, including old `trade-ev1` ones, using the same cleanup path as the other images.
 
 ## EV-1 memory and failure diagnosis
 
 CD run `45611134098` recorded `Killed` in the remote EV-1 Compose log during an SEC poll while the backend and dashboard remained healthy. This is treated as EV-1 process/container memory pressure, not an order, database, or rule-path failure. The staging overlay now defaults `STAGING_EV1_MEMORY_LIMIT` to `1024m`; the existing CPU limit, restart policy, named volume, and healthcheck remain unchanged.
 
-When an EV-1 deployment fails, CD prints only the non-secret Docker state fields `OOMKilled`, `ExitCode`, and `Status` for the EV-1 container before cleanup. Use those fields together with the Compose log to distinguish a confirmed Docker OOM kill from another process exit. Do not print environment values or Doppler output.
+EV-1이 CD에서 제외된 뒤 CD는 EV-1 상태 필드(`OOMKilled`, `ExitCode`, `Status`)를 출력하지 않는다. 배포 실패 시 CD는 컨테이너 상태(`ps -a`)만 출력한다. 저장소가 공개라 서비스 로그, 환경값, Doppler 출력은 남기지 않으며, 로그는 서버에서 직접 확인한다.
 
 ## Health and status commands
 
