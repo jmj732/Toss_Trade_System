@@ -114,13 +114,14 @@ jobs:
             \( \
               -name '.[0-9a-f]*-trade-backend_*.tar.gz' -o \
               -name '.[0-9a-f]*-trade-analysis_*.tar.gz' -o \
-              -name '.[0-9a-f]*-trade-dashboard_*.tar.gz' \
+              -name '.[0-9a-f]*-trade-dashboard_*.tar.gz' -o \
+              -name '.[0-9a-f]*-trade-ev1_*.tar.gz' \
             \) -delete
           container_image_refs="$(docker ps -aq | while IFS= read -r container_id; do
             docker inspect --format '{{.Config.Image}}' "$container_id"
           done)"
           docker image ls --format '{{.Repository}}:{{.Tag}}' |
-            awk '/^trade-(backend|analysis|dashboard):/ { print }' |
+            awk '/^trade-(backend|analysis|dashboard|ev1):/ { print }' |
             while IFS= read -r image; do
               if grep -Fqx "$image" <<<"$container_image_refs"; then
                 printf 'keeping container image %s\n' "$image"
@@ -200,7 +201,7 @@ jobs:
             echo "Doppler CLI is required at $HOME/bin/doppler or on PATH" >&2
             exit 1
           }
-          doppler run --project trade --config stg -- env \
+          if ! doppler run --project trade --config stg -- env \
             BACKEND_IMAGE="$IMAGE_TAG" \
             ANALYSIS_IMAGE="$ANALYSIS_IMAGE" \
             DASHBOARD_IMAGE="$DASHBOARD_IMAGE" \
@@ -208,7 +209,14 @@ jobs:
               -f compose.yaml \
               -f compose.staging.yaml \
               -f compose.staging.credentialed.yaml \
-              up --no-build -d --wait migrate backend dashboard
+              up --no-build -d --wait migrate backend dashboard; then
+            # The repository is public: print container state only, never service logs.
+            echo 'Deployment failed; collecting non-secret Compose diagnostics' >&2
+            doppler run --project trade --config stg -- \
+              docker compose -f compose.yaml -f compose.staging.yaml -f compose.staging.credentialed.yaml \
+                ps -a || true
+            exit 1
+          fi
           curl -fsS http://127.0.0.1:8080/actuator/health/readiness >/dev/null
           REMOTE
 

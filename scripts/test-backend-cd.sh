@@ -50,6 +50,23 @@ if ! awk '
 ' compose.staging.yaml; then
   fail "the one-shot migration service must keep overriding the backend Java entrypoint"
 fi
+grep -q 'memory: ${STAGING_EV1_MEMORY_LIMIT:-1024m}' compose.staging.yaml ||
+  fail "EV-1 staging memory default must be 1024m"
+if ! awk '
+  /Deployment failed; collecting non-secret Compose diagnostics/ { in_failure=1 }
+  in_failure && /ps -a \|\| true/ { found_ps=1 }
+  in_failure && /^            exit 1$/ {
+    if (!found_ps) exit 1
+    found_failure=1
+    exit
+  }
+  END { if (!found_failure) exit 1 }
+' "$workflow"; then
+  fail "failure diagnostics must collect Compose status before deployment failure exits"
+fi
+if grep -Eq 'logs --no-color|docker logs' "$workflow"; then
+  fail "public CD output must not include service logs"
+fi
 grep -q 'context: analysis-service' "$workflow" || fail "missing analysis build context"
 grep -q 'context: web-dashboard' "$workflow" || fail "missing dashboard build context"
 grep -q 'build-args: BACKEND_URL=http://backend:8080' "$workflow" ||
@@ -88,8 +105,8 @@ if grep -En 'BEGIN (RSA|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]|DOPPLER_TOKEN=' \
   fail "credential-like value found in CD configuration"
 fi
 
-grep -q 'up --no-build -d --wait migrate backend dashboard' "$workflow" ||
-  fail "server deploy must use only the transferred images"
+grep -q 'up --no-build -d --wait migrate backend dashboard; then' "$workflow" ||
+  fail "server deploy must start only the migration, backend, and dashboard services"
 grep -q 'cleanup_on_exit()' "$workflow" ||
   fail "server deploy must define an exit cleanup"
 grep -q 'trap cleanup_on_exit EXIT' "$workflow" ||
@@ -115,6 +132,14 @@ grep -Fq -- "-name '.[0-9a-f]*-trade-analysis_*.tar.gz'" "$workflow" ||
   fail "server deploy must clean analysis transfer archives"
 grep -Fq -- "-name '.[0-9a-f]*-trade-dashboard_*.tar.gz'" "$workflow" ||
   fail "server deploy must clean dashboard transfer archives"
+grep -Fq -- "-name '.[0-9a-f]*-trade-ev1_*.tar.gz'" "$workflow" ||
+  fail "server deploy must clean EV1 transfer archives"
+for ev1_ref in 'Build EV-1 image' 'EV1_IMAGE' 'trade-ev1:' 'scope=cd-ev1' \
+  '--profile ev1' 'dashboard ev1' 'ev1-status.py' 'stream_image "$EV1_IMAGE"'; do
+  if grep -Fq -- "$ev1_ref" "$workflow"; then
+    fail "deploy must not build, transfer, or start EV-1; found: $ev1_ref"
+  fi
+done
 if bash -c '
   cleanup_on_exit() {
     local exit_status=$?
