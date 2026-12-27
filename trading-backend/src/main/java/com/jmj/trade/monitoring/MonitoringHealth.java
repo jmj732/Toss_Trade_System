@@ -17,6 +17,7 @@ final class MonitoringHealth {
     static final String SOURCE_PERSISTENCE = "STATE_PERSISTENCE";
     static final String SOURCE_TELEGRAM = "TELEGRAM_DELIVERY";
     static final String SOURCE_HEARTBEAT = "HEARTBEAT";
+    static final String SOURCE_USER_EVALUATION = "USER_EVALUATION";
 
     private MonitoringHealth() {
     }

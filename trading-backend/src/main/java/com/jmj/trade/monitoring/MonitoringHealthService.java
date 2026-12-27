@@ -282,6 +282,7 @@ class MonitoringHealthService {
             case MonitoringHealth.SOURCE_PERSISTENCE -> "평가 결과 저장이";
             case MonitoringHealth.SOURCE_TELEGRAM -> "텔레그램 전송이";
             case MonitoringHealth.SOURCE_HEARTBEAT -> "모니터링 정상 실행 기록이";
+            case MonitoringHealth.SOURCE_USER_EVALUATION -> "사용자별 평가 실행이";
             default -> "알 수 없는 점검 항목이";
         };
         var condition = switch (source.state()) {

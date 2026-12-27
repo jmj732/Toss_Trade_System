@@ -149,6 +149,57 @@ class MonitoringHealthCoordinatorIntegrationTest extends PostgresIntegrationTest
         assertThat(totalAlerts()).isEqualTo(1);
     }
 
+    @Test
+    void aUserEvaluationThatKeepsThrowingIsReportedWithoutStoppingOtherUsersOrLeakingDetails() {
+        var otherUser = UUID.fromString("55555555-5555-5555-5555-555555555555");
+        jdbc.update("INSERT INTO users (id) VALUES (?)", otherUser);
+        jdbc.update("""
+                INSERT INTO monitoring_watchlist (id, user_id, symbol, status, levels, evidence,
+                    observed_at, created_at, updated_at)
+                VALUES (?, ?, 'MSFT', 'WATCH',
+                    '{"prepare":1,"confirm":2,"pullback":3,"invalidate":4}'::jsonb, '{}'::jsonb,
+                    now(), now(), now())
+                """, UUID.randomUUID(), otherUser);
+        // The failing user sorts first, so evaluating the other one proves per-user isolation.
+        when(fred.load(USER_ID)).thenThrow(new IllegalStateException("secret-token-in-message"))
+                .thenThrow(new IllegalStateException("secret-token-in-message"))
+                .thenReturn(List.of(freshFredSeries(T0)));
+        when(fred.load(otherUser)).thenReturn(List.of(freshFredSeries(T0)));
+        when(portfolios.read(eq(otherUser), any(), any())).thenReturn(new MonitoringEvaluationContract.PortfolioInput(
+                null, List.of(), new MonitoringEvaluationContract.RiskPolicyInput(new BigDecimal("0.25"), null, null)));
+        when(events.load(eq(otherUser), any(), any())).thenReturn(
+                new MonitoringEvaluationContract.EventBatch(List.of(), List.of(), List.of()));
+        when(evaluator.evaluate(any())).thenReturn(mock(JsonNode.class));
+
+        var coordinator = coordinator();
+        coordinator.runCycle();
+        coordinator.runCycle();
+
+        verify(persister).persist(eq(otherUser), any(), any());
+        var source = jdbc.queryForMap("""
+                SELECT state, last_error, detail, consecutive_failures FROM monitoring_health_sources
+                 WHERE source_key = ?
+                """, MonitoringHealth.SOURCE_USER_EVALUATION);
+        assertThat(source.get("state")).isEqualTo("FAILED");
+        assertThat(source.get("last_error")).isEqualTo("IllegalStateException");
+        assertThat(source.get("consecutive_failures")).isEqualTo(2);
+        assertThat(overallState()).isEqualTo("FAILED");
+        var payloads = jdbc.queryForList("""
+                SELECT payload::text FROM notification_outbox_events WHERE event_type = 'MONITORING_ALERT'
+                """, String.class);
+        assertThat(payloads).hasSize(2).allSatisfy(payload -> assertThat(payload)
+                .contains("모니터링 이상: 사용자별 평가 실행이 실패함")
+                .doesNotContain("secret-token-in-message", USER_ID.toString(), otherUser.toString()));
+
+        coordinator.runCycle();
+
+        assertThat(overallState()).isEqualTo("HEALTHY");
+        assertThat(jdbc.queryForObject("""
+                SELECT payload->'evidence'->>'summary' FROM notification_outbox_events
+                 WHERE payload->>'newState' = 'HEALTHY' LIMIT 1
+                """, String.class)).isEqualTo("모니터링이 정상으로 돌아왔습니다");
+    }
+
     private MonitoringCoordinator coordinator() {
         @SuppressWarnings("unchecked")
         ObjectProvider<BrokerAdapter> brokers = mock(ObjectProvider.class);

@@ -130,6 +130,10 @@ class MonitoringCoordinator {
                 try {
                     evaluateUser(userId, start, broker, marketData, cycle);
                 } catch (RuntimeException exception) {
+                    // Only the class name is kept: health rows and alerts are deployment-wide.
+                    cycle.record(MonitoringHealth.SourceObservation.failed(MonitoringHealth.SOURCE_USER_EVALUATION,
+                            MonitoringHealthState.FAILED, exception.getClass().getSimpleName(),
+                            "user evaluation did not complete"));
                     LOG.atWarn()
                             .addKeyValue("operation", "monitoring_evaluation")
                             .addKeyValue("user_id", userId)
@@ -137,6 +141,9 @@ class MonitoringCoordinator {
                             .log("monitoring evaluation did not complete");
                 }
             }
+            // A FAILED observation recorded above outranks this one, so HEALTHY only sticks when every user passed.
+            cycle.record(MonitoringHealth.SourceObservation.healthy(
+                    MonitoringHealth.SOURCE_USER_EVALUATION, start, start));
         } catch (RuntimeException exception) {
             failed = true;
             throw exception;
