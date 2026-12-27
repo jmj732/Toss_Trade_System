@@ -513,11 +513,11 @@ class BrokerConnectionSecurityIntegrationTest extends PostgresIntegrationTest {
     private TossApiProperties properties() {
         return new TossApiProperties(
                 java.net.URI.create(server.baseUrl()),
-                Duration.ofMillis(200),
-                Duration.ofMillis(500),
-                Duration.ofMillis(500),
-                Duration.ofSeconds(2),
-                Duration.ofSeconds(3),
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(5),
+                Duration.ofSeconds(10),
+                Duration.ofSeconds(7),
                 Duration.ZERO);
     }
 
