@@ -11,11 +11,9 @@ import java.util.Objects;
 
 /**
  * Registers the watchdog's scheduled trigger, enabled together with the monitoring scheduler via
- * the shared {@code monitoring.scheduler.enabled} property. This is a separate configuration from
- * {@code MonitoringSchedulerConfiguration} on purpose (P0-1 owns it, the scheduler owner owns
- * that one). NOTE (P0-3 dependency): while a single shared scheduler thread exists, a hung cycle
- * blocks this trigger too; a dedicated monitoring executor is required for the watchdog to remain
- * truly independent at runtime.
+ * the shared {@code monitoring.scheduler.enabled} property. The trigger runs on the notification
+ * pool (two threads, short tasks): on {@code monitoringTaskScheduler} a hung cycle would block the
+ * watchdog too, and the single-threaded general pool can be held by long ingestion jobs.
  */
 @Configuration(proxyBeanMethods = false)
 @ConditionalOnProperty(prefix = "monitoring.scheduler", name = "enabled", havingValue = "true")
@@ -38,7 +36,8 @@ class MonitoringHealthWatchdogConfiguration {
         }
 
         @Scheduled(fixedDelayString = "${monitoring.health.watchdog-interval:PT5M}",
-                initialDelayString = "${monitoring.health.watchdog-initial-delay:PT2M}")
+                initialDelayString = "${monitoring.health.watchdog-initial-delay:PT2M}",
+                scheduler = "notificationTaskScheduler")
         void tick() {
             watchdog.check(clock.instant());
         }

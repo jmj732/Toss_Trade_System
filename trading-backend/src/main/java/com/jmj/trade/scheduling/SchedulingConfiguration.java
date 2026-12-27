@@ -18,8 +18,8 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  *   <li>{@code taskScheduler} — 일반/공유 풀(@Primary). 지정 스케줄러가 없는 작업이 사용한다
  *       (투자 데이터 수집, 시장 이벤트 수집, 시트 동기화, 포트폴리오 갱신, 예측 평가/키 정리).</li>
  *   <li>{@code monitoringTaskScheduler} — 모니터링 사이클 전용. 느린 사이클이 다른 작업을 막지 않는다.</li>
- *   <li>{@code notificationTaskScheduler} — 알림 outbox·Telegram 전달 전용. Telegram 타임아웃이
- *       모니터링/주문을 막지 않는다.</li>
+ *   <li>{@code notificationTaskScheduler} — 알림 outbox·Telegram 전달과 모니터링 watchdog처럼 짧은
+ *       작업용. Telegram 타임아웃이 모니터링/주문을 막지 않고, 멈춘 모니터링 사이클이 감시를 막지 않는다.</li>
  *   <li>{@code orderOutboxTaskScheduler} — 주문 outbox 릴레이 전용. 주문 처리 지연을 격리한다.</li>
  * </ul>
  *
