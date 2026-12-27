@@ -16,7 +16,7 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  *
  * <ul>
  *   <li>{@code taskScheduler} — 일반/공유 풀(@Primary). 지정 스케줄러가 없는 작업이 사용한다
- *       (시장 이벤트 수집, 시트 동기화, 포트폴리오 갱신, 예측 평가/키 정리).</li>
+ *       (투자 데이터 수집, 시장 이벤트 수집, 시트 동기화, 포트폴리오 갱신, 예측 평가/키 정리).</li>
  *   <li>{@code monitoringTaskScheduler} — 모니터링 사이클 전용. 느린 사이클이 다른 작업을 막지 않는다.</li>
  *   <li>{@code notificationTaskScheduler} — 알림 outbox·Telegram 전달 전용. Telegram 타임아웃이
  *       모니터링/주문을 막지 않는다.</li>
@@ -30,10 +30,14 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 @Configuration(proxyBeanMethods = false)
 public class SchedulingConfiguration {
 
+    /**
+     * 일반 풀 기본 크기는 1이다. 투자 데이터 수집 등 브랜치 이후 추가된 작업은 그동안 단일 스레드에서 차례로
+     * 실행됐고, 동시 실행 시 안전성이 아직 확인되지 않았다. 동시성을 검증한 뒤에만 크기를 늘린다.
+     */
     @Bean
     @Primary
     ThreadPoolTaskScheduler taskScheduler(
-            @Value("${scheduling.pool.general.size:2}") int poolSize,
+            @Value("${scheduling.pool.general.size:1}") int poolSize,
             @Value("${scheduling.await-termination-seconds:30}") int awaitTerminationSeconds
     ) {
         return scheduler("trade-sched-", poolSize, "general", awaitTerminationSeconds);

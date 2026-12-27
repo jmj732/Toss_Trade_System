@@ -22,13 +22,14 @@ connector:
     default-scope: ${CONNECTOR_MCP_DEFAULT_SCOPE:connector:read}
 stock-analysis:
   running-timeout: ${STOCK_ANALYSIS_RUNNING_TIMEOUT:PT5M}
-  # Enabling a provider requires its base-url, path, fields, and provider policy
-  # under stock-analysis.providers.<id>; disabled entries construct no HTTP client.
+  # Alpha Vantage and SEC use provider-specific response mappers when no generic fields are set.
   providers:
     toss:
       enabled: ${STOCK_ANALYSIS_TOSS_ENABLED:false}
     sec:
       enabled: ${STOCK_ANALYSIS_SEC_ENABLED:false}
+      base-url: ${SEC_BASE_URL:https://data.sec.gov}
+      user-agent: ${SEC_USER_AGENT:}
     fred:
       enabled: ${STOCK_ANALYSIS_FRED_ENABLED:false}
     bls:
@@ -39,6 +40,10 @@ stock-analysis:
       enabled: ${STOCK_ANALYSIS_FED_ENABLED:false}
     fmp:
       enabled: ${STOCK_ANALYSIS_FMP_ENABLED:false}
+    alpha-vantage:
+      enabled: ${STOCK_ANALYSIS_ALPHA_VANTAGE_ENABLED:false}
+      requests-per-window: 1
+      rate-limit-window: PT1S
     finnhub:
       enabled: ${STOCK_ANALYSIS_FINNHUB_ENABLED:false}
     polygon:
@@ -62,6 +67,35 @@ investment-os:
     interval: ${INVESTMENT_OS_SHEET_INTERVAL:PT5M}
     initial-delay: ${INVESTMENT_OS_SHEET_INITIAL_DELAY:PT1M}
     lock-ttl: ${INVESTMENT_OS_SHEET_LOCK_TTL:PT10M}
+investment:
+  thesis:
+    ai-policy:
+      enabled: ${INVESTMENT_THESIS_AI_POLICY_ENABLED:false}
+      version: ${INVESTMENT_THESIS_AI_POLICY_VERSION:v1}
+      max-evidence-age: ${INVESTMENT_THESIS_AI_POLICY_MAX_EVIDENCE_AGE:PT24H}
+      minimum-source-count: ${INVESTMENT_THESIS_AI_POLICY_MINIMUM_SOURCE_COUNT:2}
+      max-trigger-below-price-pct: ${INVESTMENT_THESIS_AI_POLICY_MAX_TRIGGER_BELOW_PRICE_PCT:0.25}
+  data:
+    additional-symbols: ${INVESTMENT_DATA_ADDITIONAL_SYMBOLS:}
+    scheduler:
+      enabled: ${INVESTMENT_DATA_SCHEDULER_ENABLED:false}
+    time-zone: ${INVESTMENT_DATA_TIME_ZONE:America/New_York}
+    after-close-cron: ${INVESTMENT_DATA_AFTER_CLOSE_CRON:0 15 16 * * MON-FRI}
+    closed-interval-evidence-cron: ${INVESTMENT_DATA_CLOSED_INTERVAL_EVIDENCE_CRON:0 15 20 * * MON-FRI}
+    weekend-capture-cron: ${INVESTMENT_DATA_WEEKEND_CAPTURE_CRON:0 15 16 * * SAT,SUN}
+    pre-market-cron: ${INVESTMENT_DATA_PRE_MARKET_CRON:0 0 8 * * MON-FRI}
+    pre-market-capture-cron: ${INVESTMENT_DATA_PRE_MARKET_CAPTURE_CRON:0 0 4-9 * * MON-FRI}
+    intraday-interval: ${INVESTMENT_DATA_INTRADAY_INTERVAL:PT5M}
+    initial-delay: ${INVESTMENT_DATA_INITIAL_DELAY:PT1M}
+    price-stale-after: ${INVESTMENT_PRICE_STALE_AFTER:PT15M}
+    regular-close-stale-after: ${INVESTMENT_REGULAR_CLOSE_STALE_AFTER:P7D}
+    fundamental-stale-after: ${INVESTMENT_FUNDAMENTAL_STALE_AFTER:P210D}
+    consensus-stale-after: ${INVESTMENT_CONSENSUS_STALE_AFTER:P10D}
+    fundamental-source-policy: ${INVESTMENT_FUNDAMENTAL_SOURCE_POLICY:PROVIDERS}
+  revalidation:
+    external-evidence-domains: ${INVESTMENT_REVALIDATION_EXTERNAL_EVIDENCE_DOMAINS:nasdaq.com,zacks.com,marketbeat.com,finance.yahoo.com,stockanalysis.com,tipranks.com}
+    external-evidence-max-ttl: ${INVESTMENT_REVALIDATION_EXTERNAL_EVIDENCE_MAX_TTL:PT15M}
+    external-evidence-max-notional: ${INVESTMENT_REVALIDATION_EXTERNAL_EVIDENCE_MAX_NOTIONAL:1000}
 market-events:
   scheduler:
     enabled: ${MARKET_EVENTS_SCHEDULER_ENABLED:false}
@@ -101,7 +135,7 @@ scheduling:
   await-termination-seconds: ${SCHEDULING_AWAIT_TERMINATION_SECONDS:30}
   pool:
     general:
-      size: ${SCHEDULING_GENERAL_POOL_SIZE:2}
+      size: ${SCHEDULING_GENERAL_POOL_SIZE:1}
     monitoring:
       size: ${SCHEDULING_MONITORING_POOL_SIZE:1}
     notification:
@@ -125,6 +159,11 @@ notification:
     interval: ${TELEGRAM_INTERVAL:PT15S}
     initial-delay: ${TELEGRAM_INITIAL_DELAY:PT10S}
     batch-size: ${TELEGRAM_BATCH_SIZE:1}
+    approval-enabled: ${TELEGRAM_APPROVAL_ENABLED:false}
+    approver-id: ${TELEGRAM_APPROVER_ID:}
+    webhook-secret: ${TELEGRAM_WEBHOOK_SECRET:}
+    approval-ttl: ${TELEGRAM_APPROVAL_TTL:PT24H}
+    confirm-ttl: ${TELEGRAM_CONFIRM_TTL:PT5M}
 management:
   endpoints:
     web:

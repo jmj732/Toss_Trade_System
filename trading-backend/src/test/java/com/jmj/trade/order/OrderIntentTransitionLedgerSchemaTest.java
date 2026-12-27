@@ -27,13 +27,12 @@ class OrderIntentTransitionLedgerSchemaTest extends PostgresIntegrationTest {
                 .cleanDisabled(false)
                 .load();
 
-        flyway.clean();
-        flyway.migrate();
+        freshMigratedSchema();
     }
 
     @Test
     void flywayCreatesTransitionLedgerSchema() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("49");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("71");
     }
 
     @Test

@@ -1,6 +1,7 @@
 package com.jmj.trade.scheduling;
 
 import org.junit.jupiter.api.Test;
+import org.springframework.boot.test.context.runner.ApplicationContextRunner;
 import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
 
 import static org.assertj.core.api.Assertions.assertThat;
@@ -12,8 +13,19 @@ class SchedulingConfigurationTest {
     private static final int AWAIT = 30;
 
     @Test
+    void defaultGeneralPoolHasOneThread() {
+        new ApplicationContextRunner()
+                .withUserConfiguration(SchedulingConfiguration.class)
+                .run(context -> {
+                    var general = context.getBean(ThreadPoolTaskScheduler.class);
+                    assertThat(general.getThreadNamePrefix()).isEqualTo("trade-sched-");
+                    assertThat(general.getScheduledThreadPoolExecutor().getCorePoolSize()).isEqualTo(1);
+                });
+    }
+
+    @Test
     void dedicatedPoolsHaveDistinctThreadPrefixesAndSizes() {
-        var general = initialize(configuration.taskScheduler(2, AWAIT), "trade-sched-", 2);
+        var general = initialize(configuration.taskScheduler(1, AWAIT), "trade-sched-", 1);
         var monitoring = initialize(configuration.monitoringTaskScheduler(1, AWAIT), "monitoring-sched-", 1);
         var notification = initialize(configuration.notificationTaskScheduler(2, AWAIT), "notify-sched-", 2);
         var order = initialize(configuration.orderOutboxTaskScheduler(1, AWAIT), "order-outbox-sched-", 1);

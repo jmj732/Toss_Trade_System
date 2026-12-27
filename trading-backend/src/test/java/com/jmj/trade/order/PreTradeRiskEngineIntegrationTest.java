@@ -28,6 +28,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
+import java.time.temporal.ChronoUnit;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.CountDownLatch;
@@ -56,7 +57,7 @@ class PreTradeRiskEngineIntegrationTest extends PostgresIntegrationTest {
     // 스냅샷 신선도(portfolio.snapshot.max-age, 기본 PT15M)가 실제 시각 기준으로 판정되므로,
     // 성공 스냅샷이 나이만으로 SNAPSHOT_TOO_OLD 처리되지 않도록 픽스처 기준 시각을 현재 기준
     // 상대값으로 고정한다. 나이 기반 stale 자체는 별도 테스트에서 명시적으로 검증한다.
-    private static final Instant T0 = Instant.now().minusSeconds(30);
+    private static final Instant T0 = Instant.now().minusSeconds(30).truncatedTo(ChronoUnit.MICROS);
 
     @Autowired
     private PreTradeRiskEngine riskEngine;
@@ -141,6 +142,54 @@ class PreTradeRiskEngineIntegrationTest extends PostgresIntegrationTest {
         successfulSnapshot(accountingCashOwner, "UNKNOWN", true, "1000", "1000", "MSFT", "100");
         var intentId = intent(accountingCashOwner, OrderSide.BUY, OrderType.MARKET, "AAPL", "1", null);
         assertThat(riskEngine.approve(command(accountingCashOwner, intentId, "100", T0)).approved()).isTrue();
+    }
+
+    @Test
+    void partialSnapshotAllowsSellWithFreshKnownPositionButStillBlocksBuy() {
+        var sellOwner = owner();
+        var sellRunId = successfulSnapshot(sellOwner, "KNOWN", false, "1000", "1000", null, null);
+        insertSellablePosition(sellRunId, sellOwner, "AAPL", "1");
+        var sellIntentId = intent(sellOwner, OrderSide.SELL, OrderType.LIMIT, "AAPL", "1", "100");
+
+        var sellDecision = riskEngine.approve(command(sellOwner, sellIntentId, "100", T0));
+
+        assertThat(sellDecision.approved()).as("reasons: %s", sellDecision.reasons()).isTrue();
+        assertThat(sellDecision.reasons()).doesNotContain(PreTradeRiskEngine.Reason.PARTIAL_SNAPSHOT);
+
+        var buyOwner = owner();
+        successfulSnapshot(buyOwner, "KNOWN", false, "1000", "1000", "MSFT", "100");
+        var buyIntentId = intent(buyOwner, OrderSide.BUY, OrderType.LIMIT, "AAPL", "1", "100");
+
+        var buyDecision = riskEngine.approve(command(buyOwner, buyIntentId, "100", T0));
+
+        assertThat(buyDecision.approved()).isFalse();
+        assertThat(buyDecision.reasons()).contains(PreTradeRiskEngine.Reason.PARTIAL_SNAPSHOT);
+    }
+
+    @Test
+    void partialSnapshotStillBlocksSellWhenPositionIsMissingUnknownOrStale() {
+        var missingOwner = owner();
+        successfulSnapshot(missingOwner, "KNOWN", false, "1000", "1000", null, null);
+        var missingIntentId = intent(missingOwner, OrderSide.SELL, OrderType.LIMIT, "AAPL", "1", "100");
+        var missingDecision = riskEngine.approve(command(missingOwner, missingIntentId, "100", T0));
+        assertThat(missingDecision.approved()).isFalse();
+        assertThat(missingDecision.reasons()).contains(PreTradeRiskEngine.Reason.PARTIAL_SNAPSHOT);
+
+        var unknownOwner = owner();
+        var unknownRunId = successfulSnapshot(unknownOwner, "KNOWN", false, "1000", "1000", null, null);
+        insertSellablePosition(unknownRunId, unknownOwner, "AAPL", null);
+        var unknownIntentId = intent(unknownOwner, OrderSide.SELL, OrderType.LIMIT, "AAPL", "1", "100");
+        var unknownDecision = riskEngine.approve(command(unknownOwner, unknownIntentId, "100", T0));
+        assertThat(unknownDecision.approved()).isFalse();
+        assertThat(unknownDecision.reasons()).contains(PreTradeRiskEngine.Reason.PARTIAL_SNAPSHOT);
+
+        var staleOwner = owner();
+        var staleRunId = successfulSnapshot(staleOwner, "KNOWN", false, "1000", "1000", null, null);
+        insertSellablePosition(staleRunId, staleOwner, "AAPL", "1", Instant.now().minus(Duration.ofHours(1)));
+        var staleIntentId = intent(staleOwner, OrderSide.SELL, OrderType.LIMIT, "AAPL", "1", "100");
+        var staleDecision = riskEngine.approve(command(staleOwner, staleIntentId, "100", T0));
+        assertThat(staleDecision.approved()).isFalse();
+        assertThat(staleDecision.reasons()).contains(PreTradeRiskEngine.Reason.PARTIAL_SNAPSHOT);
     }
 
     @Test
@@ -456,6 +505,11 @@ class PreTradeRiskEngineIntegrationTest extends PostgresIntegrationTest {
     }
 
     private void insertSellablePosition(UUID runId, Owner owner, String symbol, String sellable) {
+        insertSellablePosition(runId, owner, symbol, sellable, T0);
+    }
+
+    private void insertSellablePosition(UUID runId, Owner owner, String symbol, String sellable,
+                                        Instant observedAt) {
         jdbc.update("""
                 INSERT INTO position_snapshots (
                     id, sync_run_id, user_id, broker_connection_id, symbol, name,
@@ -470,7 +524,7 @@ class PreTradeRiskEngineIntegrationTest extends PostgresIntegrationTest {
                     1, 1, 1, 0, 0, 0, 0, 0, 0, 0, NULL, CAST(? AS numeric), ?, ?
                 )
                 """, UUID.randomUUID(), runId, owner.userId(), owner.connectionId(),
-                symbol, symbol, sellable, at(T0), at(T0));
+                symbol, symbol, sellable, at(observedAt), at(T0));
     }
 
     private void insertOpenOrderIntent(Owner owner, String symbol) {

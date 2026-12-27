@@ -30,10 +30,47 @@ grep -q '^  stack:' "$ci_workflow" || fail "CI must include stack gates"
 grep -q '^  ci-gate:' "$ci_workflow" || fail "CI must expose a single release gate"
 grep -q 'cancel-in-progress: false' "$workflow" ||
   fail "an active backend deploy must not be cancelled by a newer push"
-grep -q 'docker build --pull --tag "\$ANALYSIS_IMAGE" analysis-service' "$workflow" ||
-  fail "analysis image must be built in the verified checkout"
-grep -q 'docker build --pull --tag "\$DASHBOARD_IMAGE"' "$workflow" ||
-  fail "dashboard image must be built in the verified checkout"
+test "$(grep -c 'uses: docker/build-push-action@v7' "$workflow")" -eq 3 ||
+  fail "all three runtime images must build in the verified checkout"
+for component in backend analysis dashboard; do
+  grep -q "cache-from: type=gha,scope=cd-$component" "$workflow" ||
+    fail "runtime images must reuse separate build caches"
+  grep -q "tags: trade-$component:" "$workflow" || fail "missing runtime image tag"
+done
+test "$(grep -c 'load: true' "$workflow")" -eq 3 || fail "built images must load for SSH transfer"
+test "$(grep -c 'pull: true' "$workflow")" -eq 3 || fail "base images must still be refreshed"
+grep -q 'context: trading-backend' "$workflow" || fail "missing backend build context"
+grep -Fq 'ENTRYPOINT ["java", "-XX:+ExitOnOutOfMemoryError", "-XX:MaxRAMPercentage=50.0", "-jar", "app.jar"]' trading-backend/Dockerfile ||
+  fail "backend JVM must reserve container memory outside the heap and exit on heap exhaustion"
+if ! awk '
+  /^  migrate:/ { in_migrate=1; next }
+  /^  [[:alnum:]_-]+:/ { if (in_migrate) exit }
+  in_migrate && /^    entrypoint: sh$/ { found=1 }
+  END { if (!found) exit 1 }
+' compose.staging.yaml; then
+  fail "the one-shot migration service must keep overriding the backend Java entrypoint"
+fi
+grep -q 'memory: ${STAGING_EV1_MEMORY_LIMIT:-1024m}' compose.staging.yaml ||
+  fail "EV-1 staging memory default must be 1024m"
+if ! awk '
+  /Deployment failed; collecting non-secret Compose diagnostics/ { in_failure=1 }
+  in_failure && /ps -a \|\| true/ { found_ps=1 }
+  in_failure && /^            exit 1$/ {
+    if (!found_ps) exit 1
+    found_failure=1
+    exit
+  }
+  END { if (!found_failure) exit 1 }
+' "$workflow"; then
+  fail "failure diagnostics must collect Compose status before deployment failure exits"
+fi
+if grep -Eq 'logs --no-color|docker logs' "$workflow"; then
+  fail "public CD output must not include service logs"
+fi
+grep -q 'context: analysis-service' "$workflow" || fail "missing analysis build context"
+grep -q 'context: web-dashboard' "$workflow" || fail "missing dashboard build context"
+grep -q 'build-args: BACKEND_URL=http://backend:8080' "$workflow" ||
+  fail "dashboard image must use the internal backend route"
 grep -q 'stream_image()' "$workflow" ||
   fail "runtime images must transfer without a registry secret"
 grep -q 'stream_image "\$IMAGE_TAG"' "$workflow" || fail "backend image must transfer"
@@ -63,13 +100,13 @@ grep -q 'BACKEND_DEPLOY_SSH_KEY' "$workflow" || fail "SSH key must come from Git
 grep -q 'BACKEND_DEPLOY_KNOWN_HOSTS' "$workflow" ||
   fail "known hosts must come from GitHub Secrets"
 
-if rg -n 'BEGIN (RSA|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]|DOPPLER_TOKEN=' \
+if grep -En 'BEGIN (RSA|OPENSSH) PRIVATE KEY|ghp_[A-Za-z0-9]|DOPPLER_TOKEN=' \
   "$workflow" docs/ops/backend-cd.md docs/superpowers/specs/2026-08-03-backend-cd-delta.md >/dev/null; then
   fail "credential-like value found in CD configuration"
 fi
 
-grep -q 'up --no-build -d --wait migrate backend dashboard' "$workflow" ||
-  fail "server deploy must use only the transferred images"
+grep -q 'up --no-build -d --wait migrate backend dashboard; then' "$workflow" ||
+  fail "server deploy must start only the migration, backend, and dashboard services"
 grep -q 'cleanup_on_exit()' "$workflow" ||
   fail "server deploy must define an exit cleanup"
 grep -q 'trap cleanup_on_exit EXIT' "$workflow" ||
@@ -95,6 +132,14 @@ grep -Fq -- "-name '.[0-9a-f]*-trade-analysis_*.tar.gz'" "$workflow" ||
   fail "server deploy must clean analysis transfer archives"
 grep -Fq -- "-name '.[0-9a-f]*-trade-dashboard_*.tar.gz'" "$workflow" ||
   fail "server deploy must clean dashboard transfer archives"
+grep -Fq -- "-name '.[0-9a-f]*-trade-ev1_*.tar.gz'" "$workflow" ||
+  fail "server deploy must clean EV1 transfer archives"
+for ev1_ref in 'Build EV-1 image' 'EV1_IMAGE' 'trade-ev1:' 'scope=cd-ev1' \
+  '--profile ev1' 'dashboard ev1' 'ev1-status.py' 'stream_image "$EV1_IMAGE"'; do
+  if grep -Fq -- "$ev1_ref" "$workflow"; then
+    fail "deploy must not build, transfer, or start EV-1; found: $ev1_ref"
+  fi
+done
 if bash -c '
   cleanup_on_exit() {
     local exit_status=$?
@@ -109,12 +154,16 @@ fi
 grep -q 'VERCEL_TOKEN' "$workflow" || fail "Vercel token must come from GitHub Secrets"
 grep -q 'VERCEL_ORG_ID' "$workflow" || fail "Vercel org ID must be configured"
 grep -q 'VERCEL_PROJECT_ID' "$workflow" || fail "Vercel project ID must be configured"
-if rg -n 'vercel@58.5.1 (link|pull|build)' "$workflow" >/dev/null; then
+if grep -En 'vercel@58.5.1 (link|pull|build)' "$workflow" >/dev/null; then
   fail "Vercel project tokens must deploy without project-settings or local-build CLI calls"
 fi
 grep -q 'vercel@58.5.1 deploy --yes --prod' "$workflow" ||
   fail "Vercel deploy must use a non-interactive production deployment"
 grep -q -- '--project "\$VERCEL_PROJECT_ID"' "$workflow" ||
   fail "Vercel deploy must target the configured project explicitly"
+
+grep -q 'source scripts/cd-image-reuse.sh' "$workflow" || fail "CD must load exact image reuse helper"
+grep -q 'if reuse_remote_image "$image"; then return 0; fi' "$workflow" ||
+  fail "identical images must reuse the verified image content before transfer"
 
 echo "trade CD contract: PASS"

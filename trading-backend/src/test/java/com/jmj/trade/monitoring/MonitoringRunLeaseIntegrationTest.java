@@ -14,7 +14,7 @@ import java.util.UUID;
 import static org.assertj.core.api.Assertions.assertThat;
 
 /**
- * V49 로 만든 {@code monitoring_run_leases} 위의 리스 의미를 검증한다. 기본 프로파일과 동일한
+ * V71 로 만든 {@code monitoring_run_leases} 위의 리스 의미를 검증한다. 기본 프로파일과 동일한
  * {@code @SpringBootTest} 형태라 기존 컨텍스트를 재사용한다(새 캐시 컨텍스트를 만들지 않음).
  */
 @SpringBootTest(classes = TradingBackendApplication.class)

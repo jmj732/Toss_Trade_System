@@ -175,6 +175,24 @@ final class TossApiClient {
                 .map(TossApiDtos.BuyingPowerEnvelope::result);
     }
 
+    TossApiResponse<List<TossApiDtos.StockInfo>> getStockInfo(UUID brokerConnectionId, String symbol) {
+        return withTokenRefresh(brokerConnectionId, token -> restClient.get()
+                .uri(builder -> builder.path("/api/v1/stocks").queryParam("symbols", symbol).build())
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .retrieve()
+                .toEntity(String.class), TossApiDtos.StocksEnvelope.class)
+                .map(TossApiDtos.StocksEnvelope::result);
+    }
+
+    TossApiResponse<List<TossApiDtos.StockWarning>> getStockWarnings(UUID brokerConnectionId, String symbol) {
+        return withTokenRefresh(brokerConnectionId, token -> restClient.get()
+                .uri(builder -> builder.path("/api/v1/stocks/{symbol}/warnings").build(symbol))
+                .header(HttpHeaders.AUTHORIZATION, "Bearer " + token)
+                .retrieve()
+                .toEntity(String.class), TossApiDtos.StockWarningsEnvelope.class)
+                .map(TossApiDtos.StockWarningsEnvelope::result);
+    }
+
     TossApiResponse<TossApiDtos.SellableQuantity> getSellableQuantity(
             UUID brokerConnectionId,
             String accountSeq,
@@ -380,6 +398,12 @@ final class TossApiClient {
         if (envelope instanceof TossApiDtos.PricesEnvelope typed) {
             return typed.result();
         }
+        if (envelope instanceof TossApiDtos.StocksEnvelope typed) {
+            return typed.result();
+        }
+        if (envelope instanceof TossApiDtos.StockWarningsEnvelope typed) {
+            return typed.result();
+        }
         if (envelope instanceof TossApiDtos.OrderBookEnvelope typed) {
             return typed.result();
         }
@@ -428,7 +452,7 @@ final class TossApiClient {
         var limit = number(headers, "X-RateLimit-Limit");
         var remaining = number(headers, "X-RateLimit-Remaining");
         var reset = resetAt(headers, observedAt);
-        var retryAfter = seconds(headers, "Retry-After");
+        var retryAfter = TossErrorNormalizer.parseRetryAfter(headers, observedAt);
         if (limit.isEmpty() && remaining.isEmpty() && reset.isEmpty() && retryAfter.isEmpty()) {
             return Optional.empty();
         }
@@ -452,16 +476,6 @@ final class TossApiClient {
                 throw new IllegalArgumentException();
             }
             return observedAt.plus(Duration.ofSeconds(seconds));
-        });
-    }
-
-    private Optional<Duration> seconds(HttpHeaders headers, String name) {
-        return parseHeader(headers, name, () -> {
-            var seconds = Long.parseLong(headers.getFirst(name));
-            if (seconds < 0) {
-                throw new IllegalArgumentException();
-            }
-            return Duration.ofSeconds(seconds);
         });
     }
 
