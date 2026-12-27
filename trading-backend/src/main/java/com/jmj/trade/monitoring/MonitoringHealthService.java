@@ -217,7 +217,7 @@ class MonitoringHealthService {
             Instant now
     ) {
         var alertId = UUID.randomUUID();
-        var evidence = evidence(previous, current, sources);
+        var evidence = evidence(current, sources);
         var payload = new LinkedHashMap<String, Object>();
         payload.put("scope", MonitoringHealth.SCOPE);
         payload.put("subjectKey", MonitoringHealth.SUBJECT_KEY);
@@ -238,7 +238,6 @@ class MonitoringHealthService {
     }
 
     private LinkedHashMap<String, Object> evidence(
-            MonitoringHealthState previous,
             MonitoringHealthState current,
             List<MonitoringHealth.SourceRow> sources
     ) {
@@ -261,17 +260,37 @@ class MonitoringHealthService {
                 entry.put("consecutiveFailures", source.consecutiveFailures());
             }
             details.add(entry);
-            descriptions.add(source.sourceKey() + "=" + source.state().name()
-                    + (source.lastError() == null ? "" : "(" + source.lastError() + ")"));
+            descriptions.add(describe(source));
         }
         var summary = current.isHealthy()
-                ? "Monitoring recovered to HEALTHY from " + previous.name()
-                : "Monitoring " + previous.name() + " -> " + current.name()
-                        + (descriptions.isEmpty() ? "" : ": " + String.join(", ", descriptions));
+                ? "모니터링이 정상으로 돌아왔습니다"
+                : "모니터링 이상: " + String.join(", ", descriptions);
         var evidence = new LinkedHashMap<String, Object>();
         evidence.put("summary", summary);
         evidence.put("details", details);
         return evidence;
+    }
+
+    /** 사용자에게 보이는 한 항목 설명. 오류 코드와 예외 이름은 details에만 남긴다. */
+    private static String describe(MonitoringHealth.SourceRow source) {
+        var subject = switch (source.sourceKey()) {
+            case MonitoringHealth.SOURCE_FRED -> "거시경제 자료(FRED)가";
+            case MonitoringHealth.SOURCE_SEC -> "SEC 공시 수집이";
+            case MonitoringHealth.SOURCE_BROKER_PORTFOLIO -> "증권사 잔고 동기화가";
+            case MonitoringHealth.SOURCE_BROKER_QUOTES -> "증권사 시세 조회가";
+            case MonitoringHealth.SOURCE_EVALUATOR -> "분석 서비스 평가가";
+            case MonitoringHealth.SOURCE_PERSISTENCE -> "평가 결과 저장이";
+            case MonitoringHealth.SOURCE_TELEGRAM -> "텔레그램 전송이";
+            case MonitoringHealth.SOURCE_HEARTBEAT -> "모니터링 정상 실행 기록이";
+            default -> "알 수 없는 점검 항목이";
+        };
+        var condition = switch (source.state()) {
+            case HEALTHY -> "정상임";
+            case DEGRADED -> "일부 저하됨";
+            case STALE -> "오래됨";
+            case FAILED -> "실패함";
+        };
+        return subject + " " + condition;
     }
 
     private MonitoringHealthState overallState(List<MonitoringHealth.SourceRow> sources) {

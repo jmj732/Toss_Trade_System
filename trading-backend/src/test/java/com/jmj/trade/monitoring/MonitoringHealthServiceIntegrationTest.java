@@ -58,6 +58,22 @@ class MonitoringHealthServiceIntegrationTest extends PostgresIntegrationTest {
     }
 
     @Test
+    void staleFredSummaryIsPlainKoreanWhileMachineFieldsStayUnchanged() {
+        health.publishCycle(List.of(failed(MonitoringHealth.SOURCE_FRED, MonitoringHealthState.STALE)),
+                T0, T0, false, Set.of(USER_ID));
+
+        var alert = jdbc.queryForMap("""
+                SELECT payload->>'scope' AS scope, payload->>'subjectKey' AS subject_key,
+                       payload->>'newState' AS new_state, payload->'evidence'->>'summary' AS summary
+                  FROM notification_outbox_events WHERE event_type = 'MONITORING_ALERT'
+                """);
+        assertThat(alert).containsEntry("scope", "SYSTEM")
+                .containsEntry("subject_key", "SYSTEM_HEALTH")
+                .containsEntry("new_state", "STALE")
+                .containsEntry("summary", "모니터링 이상: 거시경제 자료(FRED)가 오래됨");
+    }
+
+    @Test
     void flappingWithinCooldownEmitsAtMostOneWorseAlert() {
         // SOURCE_BROKER_QUOTES is a coordinator-observed source; publishCycle does not recompute it,
         // so the passed observation drives the overall state (unlike SEC/TELEGRAM/HEARTBEAT).
