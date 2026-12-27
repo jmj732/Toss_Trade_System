@@ -21,14 +21,32 @@ import java.util.UUID;
 class MonitoringController {
 
     private final MonitoringWatchlistService service;
+    private final MonitoringHealthService health;
 
-    MonitoringController(MonitoringWatchlistService service) {
+    MonitoringController(MonitoringWatchlistService service, MonitoringHealthService health) {
         this.service = service;
+        this.health = health;
     }
 
     @GetMapping("/watchlist")
     List<MonitoringWatchlistService.WatchlistEntry> watchlist(Principal principal) {
         return service.list(userId(principal));
+    }
+
+    /**
+     * Read-only system health: overall state plus per-source rows. Health is per-deployment, so the
+     * response is the same for every authenticated user; {@code userId} still validates the caller.
+     */
+    @GetMapping("/health")
+    HealthResponse health(Principal principal) {
+        userId(principal);
+        var snapshot = health.snapshot();
+        var sources = snapshot.sources().stream()
+                .map(row -> new HealthSource(row.sourceKey(), row.state().name(), row.sessionScoped(),
+                        row.applicable(), row.lastSuccessfulFetch(), row.dataAsOf(), row.consecutiveFailures(),
+                        row.lastError()))
+                .toList();
+        return new HealthResponse(snapshot.overall().name(), snapshot.since(), sources);
     }
 
     @PutMapping("/watchlist/{symbol}")
@@ -91,6 +109,21 @@ class MonitoringController {
     }
 
     record WatchlistRequest(MonitoringWatchlistService.WatchlistLevels levels) {
+    }
+
+    record HealthResponse(String overall, java.time.Instant since, List<HealthSource> sources) {
+    }
+
+    record HealthSource(
+            String source,
+            String state,
+            boolean sessionScoped,
+            boolean applicable,
+            java.time.Instant lastSuccessfulFetch,
+            java.time.Instant dataAsOf,
+            int consecutiveFailures,
+            String lastError
+    ) {
     }
 
     record PublicError(String code) {

@@ -228,9 +228,24 @@ final class NotificationOutboxProcessor {
         if (summary.length() > 800) {
             summary = summary.substring(0, 797) + "...";
         }
+        if ("SYSTEM".equals(scope)) {
+            return new Rendered("HEALTHY".equals(newState) ? "[모니터링] 정상 복구" : "[모니터링] 이상 감지",
+                    "%s\n상태 변화: %s → %s".formatted(
+                            summary, healthStateName(previousState), healthStateName(newState)));
+        }
         return new Rendered("[%s] %s".formatted(scope, newState),
                 "변화: %s → %s\n대상: %s\n근거: %s".formatted(
                         previousState, newState, subjectKey, summary));
+    }
+
+    private static String healthStateName(String state) {
+        return switch (state) {
+            case "HEALTHY" -> "정상";
+            case "DEGRADED" -> "저하";
+            case "STALE" -> "지연";
+            case "FAILED" -> "실패";
+            default -> "알 수 없음";
+        };
     }
 
     private static String text(JsonNode payload, String field) {

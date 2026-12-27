@@ -37,7 +37,7 @@ class OrderIntentLedgerSchemaTest extends PostgresIntegrationTest {
 
     @Test
     void flywayCreatesOrderLedgerSchema() {
-        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("71");
+        assertThat(flyway.info().current().getVersion().getVersion()).isEqualTo("72");
     }
 
     @Test

@@ -62,7 +62,7 @@ class MonitoringEvaluationPersister {
         var contagion = market.path("contagion");
         var previous = currentState(userId, "MARKET", "US_MARKET");
         var holdStage = rank(state, MARKET_RANK) < rank(previous, MARKET_RANK)
-                && hasAdverseAxisNowUnknown(userId, contagion);
+                && hasUnrecoveredAdverseAxis(userId, contagion);
         persistAxes(userId, request, contagion);
         var evidenceNode = market.path("stateEvidence");
         var supported = evidenceNode.isArray() && !evidenceNode.isEmpty();
@@ -199,22 +199,50 @@ class MonitoringEvaluationPersister {
             var state = text(result, "status");
             if (state == null || !Set.of("NORMAL", "WARN", "STRESS", "UNKNOWN").contains(state)) continue;
             var previous = currentState(userId, "MARKET", "AXIS:" + axis);
+            var carried = previousAdverseMetrics(userId, axis);
+            var wasAdverse = "WARN".equals(previous) || "STRESS".equals(previous)
+                    || previousAdverseEvidence(userId, axis) || !carried.isEmpty();
+            var unknownFields = axisUnknownFields(result);
+
+            var adverseMetrics = new java.util.TreeSet<>(carried);
+            boolean previousAdverse;
+            if ("WARN".equals(state) || "STRESS".equals(state)) {
+                adverseMetrics.addAll(axisSignalMetrics(result));
+                previousAdverse = false;
+            } else if ("NORMAL".equals(state)) {
+                // A NORMAL reading confirms recovery only when every metric that drove the axis adverse is
+                // present again. A partially-populated axis whose adverse driver metric is still missing
+                // (present in unknownFields) has not recovered: preserve the hold across evaluations.
+                if (wasAdverse && carried.stream().anyMatch(unknownFields::contains)) {
+                    previousAdverse = true;
+                } else {
+                    adverseMetrics.clear();
+                    previousAdverse = false;
+                }
+            } else { // UNKNOWN: an adverse axis becoming UNKNOWN does not imply recovery.
+                previousAdverse = wasAdverse;
+            }
+
             var evidence = new LinkedHashMap<>(objectEvidence(result, axisSummary(axis, result)));
-            evidence.put("previousAdverse", "UNKNOWN".equals(state)
-                    && (("WARN".equals(previous) || "STRESS".equals(previous))
-                    || previousAdverseEvidence(userId, axis)));
+            evidence.put("previousAdverse", previousAdverse);
+            evidence.put("adverseMetrics", new ArrayList<>(adverseMetrics));
             var observedAt = latestAxisTimestamp(result, request.asOf());
             states.observe(userId, "MARKET", "AXIS:" + axis, state, evidence,
                     "EVALUATION", request.requestId() + ":AXIS:" + axis, observedAt);
         }
     }
 
-    private boolean hasAdverseAxisNowUnknown(UUID userId, JsonNode contagion) {
+    private boolean hasUnrecoveredAdverseAxis(UUID userId, JsonNode contagion) {
         for (var axis : List.of("EQUITY", "CREDIT", "FUNDING", "FX")) {
             var previous = currentState(userId, "MARKET", "AXIS:" + axis);
-            var current = text(contagion.path(axis), "status");
-            if ("UNKNOWN".equals(current) && (("WARN".equals(previous) || "STRESS".equals(previous))
-                    || previousAdverseEvidence(userId, axis))) return true;
+            var carried = previousAdverseMetrics(userId, axis);
+            var wasAdverse = "WARN".equals(previous) || "STRESS".equals(previous)
+                    || previousAdverseEvidence(userId, axis) || !carried.isEmpty();
+            if (!wasAdverse) continue;
+            var result = contagion.path(axis);
+            var current = text(result, "status");
+            if ("UNKNOWN".equals(current)) return true;
+            if ("NORMAL".equals(current) && carried.stream().anyMatch(axisUnknownFields(result)::contains)) return true;
         }
         return false;
     }
@@ -225,6 +253,36 @@ class MonitoringEvaluationPersister {
                  WHERE user_id = ? AND scope = 'MARKET' AND subject_key = ?
                 """, (resultSet, rowNum) -> Boolean.parseBoolean(resultSet.getString(1)),
                 userId, "AXIS:" + axis).stream().findFirst().orElse(false);
+    }
+
+    private Set<String> previousAdverseMetrics(UUID userId, String axis) {
+        return new java.util.HashSet<>(jdbc.query("""
+                SELECT jsonb_array_elements_text(evidence->'adverseMetrics') FROM monitoring_current_states
+                 WHERE user_id = ? AND scope = 'MARKET' AND subject_key = ?
+                """, (resultSet, rowNum) -> resultSet.getString(1), userId, "AXIS:" + axis));
+    }
+
+    private static Set<String> axisSignalMetrics(JsonNode result) {
+        var metrics = new java.util.HashSet<String>();
+        var signals = result.path("signals");
+        if (signals.isArray()) {
+            for (var signal : signals) {
+                var metric = text(signal, "metric");
+                if (metric != null) metrics.add(metric);
+            }
+        }
+        return metrics;
+    }
+
+    private static Set<String> axisUnknownFields(JsonNode result) {
+        var fields = new java.util.HashSet<String>();
+        var unknown = result.path("unknownFields");
+        if (unknown.isArray()) {
+            for (var field : unknown) {
+                if (!field.isNull()) fields.add(field.asText());
+            }
+        }
+        return fields;
     }
 
     private static Instant latestAxisTimestamp(JsonNode axis, Instant fallback) {
@@ -450,7 +508,7 @@ class MonitoringEvaluationPersister {
                 || !result.path("events").isArray()
                 || !result.path("watchlist").isArray()
                 || !responseCoversRequestPositions(request, result)) {
-            throw new IllegalArgumentException("monitoring evaluation response contract mismatch");
+            throw new MonitoringContractMismatchException("monitoring evaluation response contract mismatch");
         }
     }
 

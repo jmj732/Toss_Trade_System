@@ -258,6 +258,21 @@ class NotificationOutboxProcessorIntegrationTest extends com.jmj.trade.PostgresI
     }
 
     @Test
+    void rendersSystemHealthAlertsInPlainKorean() {
+        var id = insertRawOutboxEvent("MONITORING_ALERT", UUID.randomUUID(), """
+                {"scope":"SYSTEM","subjectKey":"SYSTEM_HEALTH","previousState":"HEALTHY","newState":"STALE",
+                 "evidence":{"summary":"모니터링 이상: 거시경제 자료(FRED)가 오래됨"}}
+                """);
+
+        processor.process(10);
+
+        var stored = jdbc.queryForMap("SELECT title, body FROM notifications WHERE outbox_event_id = ?", id);
+        assertThat(stored.get("title")).isEqualTo("[모니터링] 이상 감지");
+        assertThat(stored.get("body"))
+                .isEqualTo("모니터링 이상: 거시경제 자료(FRED)가 오래됨\n상태 변화: 정상 → 지연");
+    }
+
+    @Test
     void rendersThesisTriggerReviewWithTickerLevelAndDistanceOnly() {
         var id = insertRawOutboxEvent("MONITORING_ALERT", UUID.randomUUID(), """
                 {"scope":"THESIS_REVIEW","alertType":"REVIEW","subjectKey":"AAPL","level":"BREACH",

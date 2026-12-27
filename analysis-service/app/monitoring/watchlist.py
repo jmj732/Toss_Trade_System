@@ -1,4 +1,5 @@
 from datetime import timedelta
+from decimal import Decimal
 
 from .models import WatchState, WatchlistItem
 
@@ -6,6 +7,19 @@ from .models import WatchState, WatchlistItem
 MAX_AGE = timedelta(minutes=30)
 PREPARE_VOLUME = 1
 CONFIRM_VOLUME = 1.25
+# Hysteresis: the band that holds the current state is widened by this fraction on each edge so a
+# price oscillating around a band edge does not flip state every cycle. Entering a higher state
+# still uses the unwidened band; only retention of the previous state is made sticky.
+HYSTERESIS_FRACTION = Decimal("0.005")
+
+
+def _bounds(price_range, widen):
+    if not widen:
+        return price_range.min, price_range.max
+    return (
+        price_range.min * (Decimal(1) - HYSTERESIS_FRACTION),
+        price_range.max * (Decimal(1) + HYSTERESIS_FRACTION),
+    )
 
 
 def evaluate_watchlist(items: list[WatchlistItem], as_of) -> list[dict]:
@@ -31,24 +45,30 @@ def evaluate_watchlist(items: list[WatchlistItem], as_of) -> list[dict]:
         state = previous
         evidence = []
         if not missing:
+            levels = item.levels
+            widen_confirm = previous == WatchState.ACTION_CANDIDATE.value
+            widen_prepare = previous == WatchState.PREPARE.value
+            confirm_min, confirm_max = _bounds(levels.confirm, widen_confirm)
+            prepare_min, prepare_max = _bounds(levels.prepare, widen_prepare)
+            pullback_min, pullback_max = _bounds(levels.pullback, widen_prepare)
             if previous != WatchState.INVALIDATED.value:
-                if item.price <= item.levels.invalidate.max:
+                if item.price <= levels.invalidate.max:
                     state = WatchState.INVALIDATED.value
                     evidence.append({
                         "condition": "price_at_or_below_invalidation_band",
                         "price": item.price,
-                        "invalidationMax": item.levels.invalidate.max,
+                        "invalidationMax": levels.invalidate.max,
                     })
                 elif (
-                    item.levels.confirm.min <= item.price <= item.levels.confirm.max
+                    confirm_min <= item.price <= confirm_max
                     and item.volume_multiple >= CONFIRM_VOLUME
                     and item.relative_strength > 0
                 ):
                     state = WatchState.ACTION_CANDIDATE.value
                     evidence.append({"condition": "confirm_price_volume_relative_strength"})
                 elif (
-                    (item.levels.prepare.min <= item.price <= item.levels.prepare.max
-                     or item.levels.pullback.min <= item.price <= item.levels.pullback.max)
+                    (prepare_min <= item.price <= prepare_max
+                     or pullback_min <= item.price <= pullback_max)
                     and item.volume_multiple >= PREPARE_VOLUME
                     and item.relative_strength > 0
                 ):

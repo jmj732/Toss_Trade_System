@@ -27,6 +27,13 @@ class SchedulerRoutingTest {
     }
 
     @Test
+    void monitoringWatchdogRunsOnTheNotificationPool() throws Exception {
+        assertScheduler(
+                "com.jmj.trade.monitoring.MonitoringHealthWatchdogConfiguration$MonitoringHealthWatchdogTrigger",
+                "tick", "notificationTaskScheduler");
+    }
+
+    @Test
     void orderOutboxRunsOnItsDedicatedPool() throws Exception {
         assertScheduler("com.jmj.trade.order.OrderOutboxScheduler", "sweep", "orderOutboxTaskScheduler");
     }

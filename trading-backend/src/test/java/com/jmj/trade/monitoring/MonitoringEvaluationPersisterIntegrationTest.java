@@ -87,6 +87,47 @@ class MonitoringEvaluationPersisterIntegrationTest extends PostgresIntegrationTe
     }
 
     @Test
+    void partiallyPresentNormalAxisDoesNotClearHeldAdverseMarketStateUntilDriverMetricReturns() throws Exception {
+        var start = Instant.now().minusSeconds(600);
+
+        // 1) Credit STRESS drives an adverse RISK_TRANSITION effective state.
+        var adverse = request(start, List.of());
+        persister.persist(USER_ID, adverse, marketResponse(adverse, "RISK_TRANSITION", true,
+                creditAxis("STRESS", List.of("credit.hy_oas"), List.of())));
+        assertThat(currentMarketState()).isEqualTo("RISK_TRANSITION");
+
+        // 2) Credit reads NORMAL only because its adverse driver metric dropped out (partial axis):
+        //    the held state must NOT clear (false-recovery defect guard). Repeat once to prove the
+        //    hold survives across consecutive partial evaluations.
+        for (var offset : List.of(60, 120)) {
+            var partial = request(start.plusSeconds(offset), List.of());
+            persister.persist(USER_ID, partial, marketResponse(partial, "NORMAL", false,
+                    creditAxis("NORMAL", List.of(), List.of("credit.hy_oas", "credit.hyg_lqd"))));
+            assertThat(currentMarketState()).as("partial-NORMAL at +%ss", offset).isEqualTo("RISK_TRANSITION");
+        }
+
+        // 3) The adverse driver metric is present again and shows no signal: genuine recovery.
+        var recovered = request(start.plusSeconds(180), List.of());
+        persister.persist(USER_ID, recovered, marketResponse(recovered, "NORMAL", false,
+                creditAxis("NORMAL", List.of(), List.of("credit.hyg_lqd"))));
+        assertThat(currentMarketState()).isEqualTo("NORMAL");
+    }
+
+    @Test
+    void adverseAxisTurningUnknownHoldsEffectiveMarketState() throws Exception {
+        var start = Instant.now().minusSeconds(600);
+        var adverse = request(start, List.of());
+        persister.persist(USER_ID, adverse, marketResponse(adverse, "RISK_TRANSITION", true,
+                creditAxis("STRESS", List.of("credit.hy_oas"), List.of())));
+        assertThat(currentMarketState()).isEqualTo("RISK_TRANSITION");
+
+        var unknown = request(start.plusSeconds(60), List.of());
+        persister.persist(USER_ID, unknown, marketResponse(unknown, "NORMAL", false,
+                creditAxis("UNKNOWN", List.of(), List.of())));
+        assertThat(currentMarketState()).isEqualTo("RISK_TRANSITION");
+    }
+
+    @Test
     void rejectsPartialPositionResponseBeforePersistingAnyState() throws Exception {
         var asOf = Instant.now();
         var request = request(asOf, List.of(position("AAPL", "0.10")));
@@ -133,6 +174,42 @@ class MonitoringEvaluationPersisterIntegrationTest extends PostgresIntegrationTe
                         "positions", objectMapper.readTree(responsePositions)),
                 "events", List.of(),
                 "watchlist", List.of()));
+    }
+
+    private JsonNode marketResponse(
+            MonitoringEvaluationContract.Request request,
+            String marketState,
+            boolean supported,
+            Map<String, Object> creditAxis
+    ) {
+        return objectMapper.valueToTree(Map.of(
+                "requestId", request.requestId().toString(),
+                "schemaVersion", "1",
+                "asOf", request.asOf().toString(),
+                "market", Map.of(
+                        "state", marketState,
+                        "dataQuality", "PARTIAL",
+                        "stateEvidence", supported ? List.of(Map.of("summary", "credit")) : List.of(),
+                        "contagion", Map.of(
+                                "EQUITY", axis(), "CREDIT", creditAxis, "FUNDING", axis(), "FX", axis()),
+                        "yieldDecomposition", Map.of("observationZone", false)),
+                "portfolio", Map.of(
+                        "dataQuality", "PARTIAL", "policyBreaches", List.of(), "positions", List.of()),
+                "events", List.of(),
+                "watchlist", List.of()));
+    }
+
+    private static Map<String, Object> creditAxis(String status, List<String> signalMetrics, List<String> unknownFields) {
+        var signals = signalMetrics.stream().map(metric -> Map.<String, Object>of(
+                "metric", metric, "severity", "STRESS", "velocity", Map.of(), "evidence", List.of())).toList();
+        return Map.of("status", status, "signals", signals, "unknownFields", unknownFields);
+    }
+
+    private String currentMarketState() {
+        return jdbc.query("""
+                SELECT state FROM monitoring_current_states
+                 WHERE user_id = ? AND scope = 'MARKET' AND subject_key = 'US_MARKET'
+                """, (resultSet, rowNum) -> resultSet.getString(1), USER_ID).stream().findFirst().orElse("UNKNOWN");
     }
 
     private static Map<String, Object> axis() {

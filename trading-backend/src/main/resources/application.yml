@@ -150,6 +150,15 @@ monitoring:
   initial-delay: ${MONITORING_INITIAL_DELAY:PT1M}
   price-interval: ${MONITORING_PRICE_INTERVAL:PT10M}
   macro-interval: ${MONITORING_MACRO_INTERVAL:PT1H}
+  health:
+    alert-cooldown: ${MONITORING_HEALTH_ALERT_COOLDOWN:PT30M}
+    heartbeat-timeout: ${MONITORING_HEALTH_HEARTBEAT_TIMEOUT:PT45M}
+    watchdog-interval: ${MONITORING_HEALTH_WATCHDOG_INTERVAL:PT5M}
+    watchdog-initial-delay: ${MONITORING_HEALTH_WATCHDOG_INITIAL_DELAY:PT2M}
+    fred-daily-max-business-days: ${MONITORING_HEALTH_FRED_DAILY_MAX_BUSINESS_DAYS:4}
+    fred-fx-max-days: ${MONITORING_HEALTH_FRED_FX_MAX_DAYS:12}
+    sec-stale-after: ${MONITORING_HEALTH_SEC_STALE_AFTER:P1D}
+    telegram-backlog-stale-after: ${MONITORING_HEALTH_TELEGRAM_BACKLOG_STALE_AFTER:PT30M}
 notification:
   telegram:
     enabled: ${TELEGRAM_ENABLED:false}

@@ -9,13 +9,20 @@ import java.time.Instant;
 import java.time.OffsetDateTime;
 import java.time.ZoneOffset;
 import java.util.List;
+import java.util.Map;
 import java.util.UUID;
 
 @Service
 class MonitoringMarketSeriesStore {
 
     private static final List<String> RATIO_METRICS = List.of(
-            "equity.rsp_spy", "equity.iwm_spy", "equity.soxx_spy", "credit.hyg_lqd", "credit.kre_xlf");
+            "equity.rsp_spy", "equity.iwm_spy", "equity.soxx_spy", "credit.hyg_lqd", "credit.kre_xlf",
+            "equity.spy", "fx.fxy");
+    // Absolute daily-close series carry a price unit; ratio series stay unitless. Loading with the
+    // wrong unit would mislabel equity.spy / fx.fxy as ratios to the evaluator.
+    private static final Map<String, String> UNIT_BY_METRIC = Map.of(
+            "equity.spy", "usd", "fx.fxy", "usd");
+    private static final String DEFAULT_UNIT = "ratio";
     private static final String SOURCE = "MarketDataAdapter.getCandles(1d,adjusted)";
     private static final Duration LIVE_SOURCE_MAX_AGE = Duration.ofMinutes(30);
 
@@ -79,7 +86,8 @@ class MonitoringMarketSeriesStore {
                     }, userId, metric)
                     .stream().sorted(java.util.Comparator.comparing(
                             MonitoringEvaluationContract.MetricPoint::asOf)).toList();
-            return new MonitoringEvaluationContract.MetricSeries(metric, "ratio", SOURCE, "DAILY", points);
+            return new MonitoringEvaluationContract.MetricSeries(
+                    metric, UNIT_BY_METRIC.getOrDefault(metric, DEFAULT_UNIT), SOURCE, "DAILY", points);
         }).toList();
     }
 
