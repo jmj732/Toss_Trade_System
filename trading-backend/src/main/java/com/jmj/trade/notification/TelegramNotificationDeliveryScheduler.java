@@ -23,7 +23,8 @@ final class TelegramNotificationDeliveryScheduler {
 
     @Scheduled(
             fixedDelayString = "${notification.telegram.interval:PT15S}",
-            initialDelayString = "${notification.telegram.initial-delay:PT10S}")
+            initialDelayString = "${notification.telegram.initial-delay:PT10S}",
+            scheduler = "notificationTaskScheduler")
     void sweep() {
         try {
             processor.process(batchSize);

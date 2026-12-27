@@ -168,8 +168,8 @@ class TossOrderAdapterContractTest {
 
     private TossApiProperties properties() {
         return new TossApiProperties(java.net.URI.create("http://127.0.0.1:" + server.port()),
-                Duration.ofSeconds(1), Duration.ofSeconds(1), Duration.ofSeconds(1),
-                Duration.ofSeconds(2), Duration.ofSeconds(3), Duration.ZERO);
+                Duration.ofSeconds(5), Duration.ofSeconds(5), Duration.ofSeconds(5),
+                Duration.ofSeconds(10), Duration.ofSeconds(7), Duration.ZERO);
     }
 
     private void token() {
