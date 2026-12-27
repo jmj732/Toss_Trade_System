@@ -170,6 +170,37 @@ curl -sS "https://api.telegram.org/bot${TELEGRAM_BOT_TOKEN}/getWebhookInfo"
 - Spring은 FastAPI 평가기에 `invalidationEvidence`를 항상 빈 목록으로 보낸다. 평가기는 `PRICE` 종류 근거를 무효화에서 제외한다. 따라서 현재 운영 경로에서 PORTFOLIO 상태 `THESIS_INVALIDATED`는 만들어지지 않는다. 만들어지더라도 모니터링 상태일 뿐이며 `investment_thesis_states`는 바뀌지 않는다.
 - `monitoring_watchlist.levels.invalidate`와 watchlist 상태 `INVALIDATED`는 진입 셋업용 가격대 상태다. thesis 상태가 아니며 thesis 트리거와도 무관하다.
 
+## 모니터링 고장 감지
+
+`MONITORING_SCHEDULER_ENABLED=true`일 때 모니터링 주기마다 점검 항목별 상태(`HEALTHY`·`DEGRADED`·`STALE`·`FAILED`)를 저장한다. 전체 상태는 적용 중인 항목 가운데 가장 나쁜 상태다.
+
+| 항목 | 이상으로 보는 조건 |
+| --- | --- |
+| `FRED` | 일간 지표의 최신 관측이 영업일 4일 초과, H.10 환율은 12일 초과면 `STALE`. 수집을 켰는데 자료가 없어도 `STALE`. |
+| `SEC_INGESTION` | SEC 수집을 켠 경우만. 마지막 실행 실패는 `FAILED`, 완료가 1일 넘게 지나면 `STALE`, 실행 기록이 없으면 `DEGRADED`. |
+| `BROKER_PORTFOLIO`·`BROKER_QUOTES` | 정규장 중 잔고 동기화·시세 비율 조회·거래 캘린더 조회 실패는 `DEGRADED`. 장외와 브로커 미연결은 판정하지 않는다. |
+| `EVALUATOR`·`STATE_PERSISTENCE` | 분석 서비스 호출 실패·응답 계약 불일치, 평가 결과 저장 실패는 `FAILED`. |
+| `USER_EVALUATION` | 한 주기에 한 사용자라도 평가 중 예외가 나면 `FAILED`, 모두 예외 없이 끝나면 `HEALTHY`. 다른 사용자 평가는 계속한다. |
+| `TELEGRAM_DELIVERY` | 30분 넘게 대기 중인 전송이 있으면 `DEGRADED`. |
+| `HEARTBEAT` | 성공한 주기가 45분 넘게 없으면 `STALE`, 90분 넘게 없으면 `FAILED`. watchdog이 5분마다(시작 2분 뒤부터) 알림용 스레드 풀에서 확인한다. |
+
+시간값은 `MONITORING_HEALTH_*` 환경 변수(`application.yml`의 `monitoring.health.*`)로 바꾼다. 인증된 사용자는 `GET /api/v1/monitoring/health`로 전체 상태와 항목별 상태를 조회한다.
+
+알림(`MONITORING_ALERT`, 범위 `SYSTEM`)은 모니터링 대상 사용자 전원에게 보낸다. 전체 상태가 나빠질 때와 `HEALTHY`로 돌아올 때만 만들며, 같은 수준으로의 재악화는 30분 동안 억제한다. 이미 `FAILED`인 동안 다른 항목이 추가로 실패해도 새 알림은 없으므로 조회 API를 확인한다.
+
+한계: watchdog은 백엔드 프로세스 안에서 돌기 때문에 프로세스나 DB가 멈춘 상황은 알리지 못한다. Telegram 전송 자체가 고장이면 그 알림도 Telegram으로는 도착하지 않는다.
+
+## 시장 위험 판정 규칙
+
+- 일간 지표의 신선도는 영업일 4일(FRED 환율 계열은 12일) 기준이다.
+- `equity.spy`(20세션 고점 대비·5일·10일 수익률)가 -5%면 `WARN`, -10%면 `STRESS`이며 `STRESS` 단독으로 `RISK_TRANSITION`이다. `fx.fxy`는 FX 축(엔 캐리 청산)에 쓴다. 두 시리즈는 브로커 일봉에서 정규장 중에 수집한다.
+- 같은 계열(예: `RSP/SPY`와 `IWM/SPY`)의 `WARN` 두 개는 `STRESS`로 올리지 않는다. 서로 다른 계열 두 개가 필요하다.
+- `FUNDING`·`CREDIT`이 함께 `STRESS`면 `P0_SYSTEMIC`이다. FX `STRESS`와 주식 축 악화가 겹치면 최소 `RISK_TRANSITION`이다.
+- SOFR 스프레드는 직전 관측도 기준을 넘어야 `STRESS`다. 월말·분기말에 SOFR 스프레드만 나쁘면 더 높은 단계로 올리는 근거로는 `WARN`으로 본다.
+- `buffers.*`가 우호적이면 전이를 한 단계 낮추되, 주식·FX `STRESS`가 있으면 `RISK_TRANSITION` 아래로 내리지 않는다. 현재 Spring 수집기는 `buffers.*`를 공급하지 않는다.
+- Watchlist는 직전 상태의 가격대를 양쪽 0.5% 넓혀 유지한다. `INVALIDATED`는 종전대로 되돌아가지 않는다.
+- 악화했던 축이 그 원인 지표가 빠진 채 `NORMAL`로 읽히거나 `UNKNOWN`이 되면 회복으로 보지 않는다.
+
 ## 확인
 
 로컬 fake data 테스트는 취약성 단독, 전염축 동시 악화, 금융기관 사고와 강제 디레버리징, 정책 위반, material event, watchlist 상태 전이, 반복 실행 중복 제거를 포함한다. 실제 API 운영 전에는 사용 계정의 CIK·피드·시장 지표 매핑과 관측 지연을 확인한다.
