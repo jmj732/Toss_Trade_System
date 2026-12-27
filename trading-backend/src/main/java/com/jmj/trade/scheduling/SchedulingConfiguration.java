@@ -23,9 +23,11 @@ import org.springframework.scheduling.concurrent.ThreadPoolTaskScheduler;
  *   <li>{@code orderOutboxTaskScheduler} — 주문 outbox 릴레이 전용. 주문 처리 지연을 격리한다.</li>
  * </ul>
  *
- * <p>모든 풀은 종료 시 진행 중 작업 완료를 기다리고({@code waitForTasksToCompleteOnShutdown}),
- * 한정된 시간만 대기하며, 처리되지 못한 예외를 로깅 후 삼켜 주기 작업을 살려 두는 공용 오류 핸들러를
- * 쓴다. 풀 타입은 {@code com.jmj.trade} 패키지가 아니므로 빈 인벤토리 골든 테스트에 잡히지 않는다.
+ * <p>모든 풀은 {@code waitForTasksToCompleteOnShutdown=false} 로 둔다. 실행 중인 작업의 완료는 Spring
+ * 생명주기 정지 단계가 기다리고, executor 종료 단계에서 다시 기다리면 정지 단계 뒤에 대기 중인 워커 때문에
+ * 제한 시간 전체(30초)를 낭비한다. 처리되지 못한 예외를 로깅 후 삼켜 주기 작업을
+ * 살려 두는 공용 오류 핸들러를 쓴다. 풀 타입은 {@code com.jmj.trade} 패키지가 아니므로 빈 인벤토리 골든
+ * 테스트에 잡히지 않는다.
  */
 @Configuration(proxyBeanMethods = false)
 public class SchedulingConfiguration {
@@ -78,7 +80,7 @@ public class SchedulingConfiguration {
         var scheduler = new ThreadPoolTaskScheduler();
         scheduler.setPoolSize(poolSize);
         scheduler.setThreadNamePrefix(threadNamePrefix);
-        scheduler.setWaitForTasksToCompleteOnShutdown(true);
+        scheduler.setWaitForTasksToCompleteOnShutdown(false);
         scheduler.setAwaitTerminationSeconds(awaitTerminationSeconds);
         scheduler.setRemoveOnCancelPolicy(true);
         scheduler.setErrorHandler(new SchedulingErrorHandler(pool));
